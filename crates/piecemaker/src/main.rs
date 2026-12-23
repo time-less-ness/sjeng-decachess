@@ -8,9 +8,10 @@
 
 use std::path::Path;
 
-use chesscore::Kind;
+use chesscore::{Color, Kind};
+use piecemaker::manifest::{self, Row};
 use piecemaker::shapes::{self, Set};
-use piecemaker::{fill, glb, lying};
+use piecemaker::{fill, glb, lying, sets};
 
 /// Capturing: the same piece, but larger.
 const CAPTURING: f32 = 1.1;
@@ -46,7 +47,7 @@ fn write(set: Set, out: &Path) -> std::io::Result<()> {
         std::fs::write(file("normal", "glb"), glb)?;
         std::fs::write(
             file("capturing", "json"),
-            format!("{{ \"mesh\": \"normal/{name}.glb\", \"scale\": {CAPTURING} }}\n"),
+            format!("{{ \"mesh\": \"normal/{name}.glb\" }}\n"),
         )?;
         let l = lying::lying(&shape.points);
         let list = |v: godot::builtin::Vector3| format!("[{:.4}, {:.4}, {:.4}]", v.x, v.y, v.z);
@@ -59,17 +60,14 @@ fn write(set: Set, out: &Path) -> std::io::Result<()> {
             ),
         )?;
     }
-    let turns: Vec<String> = [("white", false), ("black", true)]
-        .into_iter()
-        .flat_map(|(side, black)| {
-            Kind::ALL.map(|k| format!("    \"{side}-{}\": {}", name(k), turn(k, black)))
+    let rows: Vec<Row> = sets::all_pieces()
+        .map(|p| Row {
+            size_capturing: CAPTURING,
+            ..Row::new(p, turn(p.kind, p.color == Color::Black))
         })
         .collect();
     // Last: this file tells the game that the set is there.
-    std::fs::write(
-        out.join("pieces.json"),
-        format!("{{\n  \"turn\": {{\n{}\n  }}\n}}\n", turns.join(",\n")),
-    )
+    std::fs::write(out.join(sets::MANIFEST), manifest::text(&rows))
 }
 
 fn main() {

@@ -15,6 +15,7 @@ use chesscore::{Color, Kind, Piece};
 use godot::builtin::{Basis, EulerOrder, Vector3};
 use serde_json::Value;
 
+use crate::manifest::{self, Row};
 use crate::sets::{self, Look, MANIFEST};
 use crate::{glb, lying};
 
@@ -278,9 +279,15 @@ struct Normal {
 /// Puts the files of a new set in their folders, writes the ones that the set does not have, and
 /// tells which. If it cannot make a complete set, it changes nothing.
 pub fn fill(set: &Path) -> Result<Done, String> {
-    let manifest = set.join(MANIFEST);
-    let is_new = !manifest.is_file();
-    let meshes = meshes(set, is_new)?;
+    let manifest_file = set.join(MANIFEST);
+    let is_new = !manifest_file.is_file();
+    let mut meshes = meshes(set, is_new)?;
+    let manifest_text = manifest_text(&meshes);
+    if is_new {
+        // The sizes are in the manifest, where a person can change them. Not also in the
+        // placeholders.
+        meshes.iter_mut().for_each(|m| m.scale = 1.0);
+    }
     let mut moved: BTreeMap<String, String> = BTreeMap::new();
     let mut new: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut missing = vec![];
@@ -347,7 +354,7 @@ pub fn fill(set: &Path) -> Result<Done, String> {
     // Last: this file tells that the set is there.
     let mut new: Vec<(PathBuf, String)> = new.into_iter().collect();
     if is_new {
-        new.push((manifest, manifest_text(&meshes)));
+        new.push((manifest_file, manifest_text));
     }
     let moved: Vec<(String, String)> = moved.into_iter().collect();
     let mut done = Done::default();
@@ -410,31 +417,30 @@ fn write(
 /// -z, so all pieces turn half around. The captured ones too, but not those that `lay` has laid:
 /// their tops are along -z.
 fn manifest_text(meshes: &[Mesh]) -> String {
-    let table = |name: &str, turns: Vec<(String, u32)>| {
-        let lines: Vec<String> = turns
-            .iter()
-            .map(|(piece, turn)| format!("    \"{piece}\": {turn}"))
-            .collect();
-        format!("  \"{name}\": {{\n{}\n  }}", lines.join(",\n"))
-    };
-    let on_board = sets::all_pieces()
+    let rows: Vec<Row> = sets::all_pieces()
         .map(|p| {
-            let turn = if p.color == Color::White { 180 } else { 0 };
-            (sets::names(p)[0].clone(), turn)
+            let mesh = |look: Look| {
+                let with = |side| {
+                    let mut all = meshes.iter();
+                    all.find(|m| m.look == look && m.kind == p.kind && m.side == side)
+                };
+                with(Some(p.color)).or_else(|| with(None))
+            };
+            let size = mesh(Look::Normal).map_or(1.0, |m| m.scale);
+            // A look with no mesh uses the normal one, at the same size.
+            let more = |look: Look| mesh(look).map_or(1.0, |m| m.scale / size);
+            let turn = if p.color == Color::White { 180.0 } else { 0.0 };
+            let has_captured = mesh(Look::Captured).is_some();
+            Row {
+                size,
+                size_capturing: more(Look::Capturing),
+                size_captured: more(Look::Captured),
+                turn_captured: if has_captured { 180.0 } else { 0.0 },
+                ..Row::new(p, turn)
+            }
         })
         .collect();
-    let mut tables = vec![table("turn", on_board)];
-    let captured: Vec<_> = sets::all_pieces()
-        .filter(|p| {
-            let fits = |m: &Mesh| m.kind == p.kind && m.side.is_none_or(|s| s == p.color);
-            meshes.iter().any(|m| m.look == Look::Captured && fits(m))
-        })
-        .map(|p| (sets::names(p)[0].clone(), 180))
-        .collect();
-    if !captured.is_empty() {
-        tables.push(table("turn-captured", captured));
-    }
-    format!("{{\n{}\n}}\n", tables.join(",\n"))
+    manifest::text(&rows)
 }
 
 /// The best mesh for this look of a piece, if the game does not find it by its name.
@@ -498,6 +504,7 @@ mod tests {
     use super::*;
     use crate::mesher::Triangles;
     use crate::sets::tests::Folder;
+    use serde_json::json;
 
     const LOOKS: [&str; 3] = ["normal", "capturing", "captured"];
     const KINDS: [&str; 6] = ["Pawn", "Knight", "Bishop", "Rook", "Queen", "King"];
@@ -568,8 +575,8 @@ mod tests {
             assert!((c.turn * Vector3::UP - Vector3::FORWARD).length() < 1e-3);
             // It has the right direction, so only the pieces on the board turn.
             let json = manifest(&f.0);
-            assert_eq!(json["turn"]["white-pawn"], 180);
-            assert!(json.get("turn-captured").is_none());
+            assert_eq!(json["turn"]["white-pawn"], json!([0, 180, 0]));
+            assert_eq!(json["turn-captured"]["white-pawn"], json!([0, 0, 0]));
             // The same size.
             let (_, c) = placeholder(&f.0.join("capturing/pawn.json")).unwrap();
             assert_eq!(c.scale, Vector3::ONE);
@@ -635,8 +642,8 @@ mod tests {
         for piece in sets::all_pieces() {
             let name = &sets::names(piece)[0];
             let turn = if piece.color == Color::White { 180 } else { 0 };
-            assert_eq!(json["turn"][name], turn, "{name}");
-            assert_eq!(json["turn-captured"][name], 180, "{name}");
+            assert_eq!(json["turn"][name], json!([0, turn, 0]), "{name}");
+            assert_eq!(json["turn-captured"][name], json!([0, 180, 0]), "{name}");
         }
     }
 
@@ -700,14 +707,18 @@ mod tests {
         assert_eq!(to("White-Pieces-9.glb"), "normal/white-rook.glb");
         assert_eq!(to("Black-Pieces-10.glb"), "normal/black-bishop.glb");
         assert_eq!(to("Black-Pieces-12.glb"), "normal/black-pawn.glb");
-        // The king is a larger queen, also when it is captured: 1.2 high, 0.48 wide.
+        // The king is a larger queen. Its size is only in the manifest.
+        let json = manifest(&f.0);
+        assert_eq!(json["size"]["black-king"], 1.2);
+        assert_eq!(json["size"]["black-queen"], 1);
+        assert_eq!(json["size-captured"]["black-king"], 1);
         for look in LOOKS {
             let king = f.0.join(look).join("black-king.json");
             let (mesh, c) = placeholder(&king).unwrap();
             assert_eq!(mesh, "normal/black-queen.glb");
-            assert!((c.scale - Vector3::ONE * 1.2).length() < 1e-3);
+            assert_eq!(c.scale, Vector3::ONE);
             if look == "captured" {
-                assert!((c.shift - Vector3::new(0.0, 0.24, 0.6)).length() < 1e-3);
+                assert!((c.shift - Vector3::new(0.0, 0.2, 0.5)).length() < 1e-3);
             }
         }
     }

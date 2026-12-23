@@ -25,6 +25,8 @@ use crate::ui::{Command, Ui};
 use piecemaker::fill;
 use piecemaker::sets::{self, Place, MANIFEST};
 
+/// In the title bar. Also in project.godot.
+const NAME: &str = "Sjeng Decachess";
 const WHEEL_ZOOM: f32 = 1.1;
 /// The pieces float this far above the board. The gap to the reflection is two times this, so
 /// the board looks like glass. The board also does not hide the lines at their feet.
@@ -93,6 +95,10 @@ impl INode3D for ChessGame {
                 return self.give_up(&e, false);
             }
         }
+        // The window adds "(DEBUG)" when the Godot editor program runs the game. The display server
+        // does not. Later, because the window can set its title again when it starts.
+        let mut display = DisplayServer::singleton();
+        display.call_deferred("window_set_title", &[NAME.to_variant()]);
         if let Err(e) = self.find_pieces() {
             // A person with no terminal must also see why.
             return self.give_up(&e, self.args.shot.is_none() && !self.args.self_test);
@@ -235,7 +241,7 @@ impl ChessGame {
         godot_error!("{why}");
         let can_ask = DisplayServer::singleton().get_name().to_string() != "headless";
         if show && can_ask {
-            Os::singleton().alert_ex(why).title("Chess").done();
+            Os::singleton().alert_ex(why).title(NAME).done();
         }
         self.base().get_tree().quit_ex().exit_code(2).done();
     }
@@ -337,9 +343,6 @@ impl ChessGame {
     /// A new board with a new game.
     fn new_game(&mut self, config: Config) {
         let size = config.size;
-        if let Some(mut window) = self.base().get_window() {
-            window.set_title(&format!("Chess {size}"));
-        }
         let window = self.free_window();
         let black = config.seen_from() == Side::Black;
         let orbit = Orbit::new(size, config.setup, window, black);

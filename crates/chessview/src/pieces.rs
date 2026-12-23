@@ -15,6 +15,7 @@ use godot::classes::{
 use godot::prelude::*;
 
 use crate::mirror;
+use piecemaker::manifest::{HELP, TABLES};
 use piecemaker::sets::{self, Look, Place, MANIFEST};
 
 /// A material with this name in a file: the game paints it with `piece.gdshader`.
@@ -57,10 +58,9 @@ struct Model {
 pub struct PieceSet {
     /// For each piece, for each look.
     models: Vec<[Rc<Model>; 3]>,
-    /// Degrees around the up axis, for each piece on the board.
-    turns: Vec<f32>,
-    /// The same for the captured pieces: from top along -z.
-    captured_turns: Vec<f32>,
+    /// The turn and the move from the manifest, for each piece: on the board, and captured.
+    /// They come after the change of the model.
+    poses: Vec<[Transform3D; 2]>,
     /// For each side.
     paints: [Paints; 2],
     mirrored: [Paints; 2],
@@ -82,22 +82,8 @@ impl PieceSet {
     pub fn load(place: &Place, lift: f32) -> Result<Self, String> {
         let set = &place.path;
         let manifest = read_json(&set.join(MANIFEST))?;
-        let table = |name: &str| match manifest.get(name) {
-            Some(v) => v
-                .try_to::<VarDictionary>()
-                .map_err(|_| format!("{MANIFEST}: \"{name}\" must be a table")),
-            None => Ok(VarDictionary::new()),
-        };
-        let (turn, turn_captured) = (table("turn")?, table("turn-captured")?);
-        let find = |table: &VarDictionary, piece: Piece, default: f32| {
-            let names = sets::names(piece);
-            match names.iter().find_map(|n| table.get(n.as_str())) {
-                Some(v) => number(&v).ok_or(format!("{MANIFEST}: a turn is not a number")),
-                None => Ok(default),
-            }
-        };
-        let mut turns = vec![];
-        let mut captured_turns = vec![];
+        let numbers = Numbers::new(&manifest)?;
+        let mut poses = vec![];
         let mut models = vec![];
         let mut shapes = HashMap::new();
         for piece in sets::all_pieces() {
@@ -107,13 +93,24 @@ impl PieceSet {
             } else {
                 180.0
             };
-            turns.push(find(&turn, piece, default)?);
-            captured_turns.push(find(&turn_captured, piece, 0.0)?);
+            poses.push([
+                numbers.pose(piece, "turn", "move", default)?,
+                numbers.pose(piece, "turn-captured", "move-captured", 0.0)?,
+            ]);
+            let size = numbers.size(piece, "size")?;
             let mut looks = vec![];
             for look in Look::ALL {
                 let file = sets::file(set, look, piece)?;
-                let model = load_model(set, &file, piece, &mut shapes)
+                let mut model = load_model(set, &file, piece, &mut shapes)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
+                let size = match look {
+                    Look::Normal => size,
+                    Look::Capturing => size * numbers.size(piece, "size-capturing")?,
+                    Look::Captured => size * numbers.size(piece, "size-captured")?,
+                };
+                // From the floor, so the piece stays on it.
+                let larger = Basis::from_scale(Vector3::ONE * size);
+                model.change = Transform3D::new(larger, Vector3::ZERO) * model.change;
                 looks.push(Rc::new(model));
             }
             models.push(looks.try_into().ok().expect("one for each look"));
@@ -132,8 +129,7 @@ impl PieceSet {
         };
         Ok(Self {
             models,
-            turns,
-            captured_turns,
+            poses,
             paints: paints(""),
             mirrored: paints("_mirror"),
             lift,
@@ -157,7 +153,8 @@ impl PieceSet {
     /// The top of a piece on the board, in squares.
     pub fn height(&self, piece: Piece) -> f32 {
         let model = &self.models[piece.index()][Look::Normal as usize];
-        model.shape.height * model.change.basis.col_b().length()
+        let up = self.poses[piece.index()][0].origin.y;
+        model.shape.height * model.change.basis.col_b().length() + up
     }
 
     /// A piece in another paint, with no line around it and no reflection.
@@ -171,9 +168,7 @@ impl PieceSet {
         let mut node = MeshInstance3D::new_alloc();
         node.set_mesh(&model.shape.ghost);
         node.set_surface_override_material(0, paint);
-        node.set_transform(
-            Transform3D::new(turned(self.turns[piece.index()]), Vector3::ZERO) * model.change,
-        );
+        node.set_transform(self.poses[piece.index()][0] * model.change);
         let at = node.get_position();
         node.set_position(at + place + Vector3::UP * self.lift);
         node
@@ -186,12 +181,8 @@ impl PieceSet {
         let shape = &model.shape;
         let side = piece.color as usize;
         let mut root = Node3D::new_alloc();
-        let turns = match look {
-            Look::Captured => &self.captured_turns,
-            _ => &self.turns,
-        };
-        let turn = turned(turns[piece.index()]);
-        root.set_transform(Transform3D::new(turn, Vector3::ZERO) * model.change);
+        let pose = self.poses[piece.index()][(look == Look::Captured) as usize];
+        root.set_transform(pose * model.change);
         // The layer, the paints of the game, and which mirror paint of an own material.
         let mut layers = vec![(1, &self.paints[side], None)];
         if look != Look::Captured {
@@ -234,9 +225,81 @@ impl PieceSet {
     }
 }
 
-/// Around the up axis.
-fn turned(degrees: f32) -> Basis {
-    Basis::from_axis_angle(Vector3::UP, degrees.to_radians())
+/// The tables of the manifest.
+struct Numbers(HashMap<&'static str, VarDictionary>);
+
+impl Numbers {
+    fn new(manifest: &VarDictionary) -> Result<Self, String> {
+        // A wrong name does nothing, so tell the person.
+        for key in manifest.keys_array().iter_shared().map(|k| k.to_string()) {
+            if key != HELP && !TABLES.iter().any(|(name, _)| *name == key) {
+                godot_warn!("{MANIFEST}: unknown name \"{key}\"");
+            }
+        }
+        let mut tables = HashMap::new();
+        for (name, _) in TABLES {
+            let Some(v) = manifest.get(name) else {
+                continue;
+            };
+            let table = v
+                .try_to::<VarDictionary>()
+                .map_err(|_| format!("{MANIFEST}: \"{name}\" must be a table"))?;
+            for key in table.keys_array().iter_shared().map(|k| k.to_string()) {
+                if !sets::all_pieces().any(|p| sets::names(p).contains(&key)) {
+                    godot_warn!("{MANIFEST}: \"{name}\" has an unknown piece \"{key}\"");
+                }
+            }
+            tables.insert(name, table);
+        }
+        Ok(Self(tables))
+    }
+
+    fn get(&self, table: &str, piece: Piece) -> Option<Variant> {
+        let table = self.0.get(table)?;
+        sets::names(piece)
+            .iter()
+            .find_map(|n| table.get(n.as_str()))
+    }
+
+    fn size(&self, piece: Piece, table: &str) -> Result<f32, String> {
+        let Some(v) = self.get(table, piece) else {
+            return Ok(1.0);
+        };
+        number(&v).filter(|s| *s > 0.0).ok_or_else(|| {
+            let name = &sets::names(piece)[0];
+            format!("{MANIFEST}: \"{table}\" of {name} must be a number above 0")
+        })
+    }
+
+    /// `default`: degrees around the up axis. One number for a turn is also around this axis.
+    fn pose(
+        &self,
+        piece: Piece,
+        turn: &str,
+        shift: &str,
+        default: f32,
+    ) -> Result<Transform3D, String> {
+        let bad = |table: &str| {
+            let name = &sets::names(piece)[0];
+            format!("{MANIFEST}: \"{table}\" of {name} must be [x, y, z]")
+        };
+        let degrees = match self.get(turn, piece) {
+            Some(v) => number(&v)
+                .map(|y| Vector3::UP * y)
+                .or_else(|| vector(&v))
+                .ok_or_else(|| bad(turn))?,
+            None => Vector3::UP * default,
+        };
+        let shift = match self.get(shift, piece) {
+            Some(v) => vector(&v).ok_or_else(|| bad(shift))?,
+            None => Vector3::ZERO,
+        };
+        let radians = degrees * (std::f32::consts::PI / 180.0);
+        Ok(Transform3D::new(
+            Basis::from_euler(EulerOrder::YXZ, radians),
+            shift,
+        ))
+    }
 }
 
 impl Shape {

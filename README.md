@@ -136,7 +136,7 @@ the tool makes them again.
 
 The tool expects the front of each mesh along -Y in Blender, as most people model. So the new
 `pieces.json` turns all pieces by 180 degrees, also your captured meshes. If a piece looks the wrong
-way, change its number there.
+way or has the wrong size, change `turn` or `size` there.
 
 ### All files of a set
 
@@ -168,15 +168,31 @@ also good.
 - `rotate`: degrees around x, y, z. The game turns around z first, then x, then y.
 - `move`: in squares. Scale is first, then rotate, then move.
 
-**`pieces.json`** can be `{}`. It can turn pieces on the board around the up axis, in degrees. The
-default is 0 for white and 180 for black:
+**`pieces.json`** is the file to change by hand. It has a table for each thing that you can change,
+and a new one has all pieces in each table. Start the game again to see a change.
 
 ```json
-{ "turn": { "white-knight": 53, "queen": 143 } }
+{
+  "size": { "white-king": 1.2, "pawn": 0.9 },
+  "turn": { "white-knight": [0, 53, 0] }
+}
 ```
 
-`turn-captured` is the same for the captured pieces. The default is 0 for both sides. The game always
-adds a small random turn, so that they do not lie in a perfect line.
+| Table | Value | Default |
+|---|---|---|
+| `size` | 1.2 is 20% larger. For all three looks | 1 |
+| `size-capturing`, `size-captured` | Times `size`, for this look | 1 |
+| `turn` | `[x, y, z]` in degrees: y turns the piece around, x and z tilt it | white `[0, 0, 0]`, black `[0, 180, 0]` |
+| `turn-captured` | The same for a captured piece | `[0, 0, 0]` |
+| `move` | `[x, y, z]` in squares, seen by White: right, up, nearer | `[0, 0, 0]` |
+| `move-captured` | The same for a captured piece: y is up, z is to its foot | `[0, 0, 0]` |
+
+- `pawn` is for both sides. `white-pawn` goes before it.
+- One number for a turn is also good: `53` is `[0, 53, 0]`.
+- All tables are optional: the file can be `{}`. The game does not read the table `help`.
+- These come after the numbers in a placeholder. The size of a placeholder is multiplied by `size`.
+- The game always adds a small random turn to the captured pieces, so that they do not lie in a
+  perfect line.
 
 ## Code
 

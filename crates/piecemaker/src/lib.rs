@@ -4,6 +4,7 @@
 pub mod fill;
 pub mod glb;
 pub mod lying;
+pub mod manifest;
 pub mod mesher;
 pub mod sets;
 pub mod shapes;
