@@ -10,4 +10,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 chesscore = { path = "../chesscore" }
+piecemaker = { path = "../piecemaker" }
 godot = { version = "0.5", features = ["api-4-7"] }

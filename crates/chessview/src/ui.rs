@@ -10,19 +10,19 @@ use godot::classes::scroll_container::ScrollMode;
 use godot::classes::sub_viewport::UpdateMode;
 use godot::classes::viewport::Msaa;
 use godot::classes::{
-    Button, Camera3D, CanvasLayer, CenterContainer, Control, DisplayServer, GridContainer,
-    HBoxContainer, Label, OptionButton, Panel, PanelContainer, ScrollContainer, StyleBoxFlat,
-    SubViewport, Theme, VBoxContainer,
+    Button, Camera3D, CanvasLayer, CenterContainer, Control, DisplayServer, Environment,
+    GridContainer, HBoxContainer, Label, OptionButton, Panel, PanelContainer, ScrollContainer,
+    StyleBoxFlat, SubViewport, Theme, VBoxContainer,
 };
 use godot::global::HorizontalAlignment;
 use godot::obj::NewAlloc;
 use godot::prelude::*;
 
 use crate::board::font;
-use crate::pieces::PieceSet;
+use crate::pieces::{add_lights, PieceSet};
 use crate::play::{Config, Play, Player};
-use crate::shapes;
 use crate::thoughts::Show;
+use piecemaker::sets::Look;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -39,6 +39,8 @@ pub enum Command {
     Flip,
     Level(Level),
     Thinking(Show),
+    /// The number of a piece set.
+    Pieces(usize),
     Promote(Kind),
     /// Close the question.
     Cancel,
@@ -61,6 +63,7 @@ pub struct Ui {
     hurry: Gd<Button>,
     level: Gd<OptionButton>,
     thinking: Gd<OptionButton>,
+    pieces: Gd<OptionButton>,
     /// The last thought of the computer, in words.
     thought: Gd<Label>,
     question: Option<Gd<Control>>,
@@ -77,7 +80,8 @@ const INK: Color = Color::from_rgb(0.08, 0.08, 0.09);
 const GREY: Color = Color::from_rgb(0.45, 0.45, 0.48);
 
 impl Ui {
-    pub fn new(parent: &mut Gd<Node3D>) -> Self {
+    /// `sets`: the names of the piece sets.
+    pub fn new(parent: &mut Gd<Node3D>, sets: &[String]) -> Self {
         let unit = DisplayServer::singleton().screen_get_scale().max(1.0);
         let commands = Commands::default();
         let mut layer = CanvasLayer::new_alloc();
@@ -145,6 +149,14 @@ impl Ui {
                 .push(Command::Thinking(Show::ALL[i as usize]));
         });
         column.add_child(&thinking);
+        let mut pieces = choice(sets.iter().map(|s| format!("Pieces: {s}")), 0);
+        // A long name must not make the panel wider.
+        pieces.set_clip_text(true);
+        let send = commands.clone();
+        pieces.signals().item_selected().connect(move |i| {
+            send.borrow_mut().push(Command::Pieces(i as usize));
+        });
+        column.add_child(&pieces);
         let mut views = row(unit);
         for (name, command) in [
             ("Classic view", Command::Classic),
@@ -171,6 +183,7 @@ impl Ui {
             hurry,
             level,
             thinking,
+            pieces,
             thought,
             question: None,
             is_help: false,
@@ -205,6 +218,12 @@ impl Ui {
 
     pub fn hide(&mut self) {
         self.layer.set_visible(false);
+    }
+
+    pub fn show_pieces(&mut self, set: usize) {
+        if self.pieces.get_selected() != set as i32 {
+            self.pieces.select(set as i32);
+        }
     }
 
     /// The words stay until the next thought. None: no words.
@@ -353,6 +372,7 @@ impl Ui {
             ("Space", "Computer moves now"),
             ("N", "New game"),
             ("T", "Thinking: off, subtle, full"),
+            ("P", "Next piece set"),
         ];
         let right = [
             ("C", "Classic view"),
@@ -360,6 +380,7 @@ impl Ui {
             ("H", "Hide or show the panel"),
             ("?", "This table"),
             ("Esc", "Close, or let go of a piece"),
+            ("", ""),
         ];
         let mut keys = GridContainer::new_alloc();
         keys.set_columns(5);
@@ -613,7 +634,8 @@ fn portrait(set: &PieceSet, piece: Piece, pixels: i32) -> Gd<SubViewport> {
     view.set_msaa_3d(Msaa::MSAA_4X);
     view.set_size(Vector2i::new(pixels, pixels));
     view.set_update_mode(UpdateMode::ALWAYS);
-    let mut node = set.new_piece(piece, Vector3::ZERO);
+    let mut node = Node3D::new_alloc();
+    set.new_body(piece, Look::Normal, &mut node);
     // The knight looks to the side.
     let turn = if piece.color == Side::White {
         40.0
@@ -623,8 +645,13 @@ fn portrait(set: &PieceSet, piece: Piece, pixels: i32) -> Gd<SubViewport> {
     node.rotate_y(f32::to_radians(turn));
     view.add_child(&node);
     let mut camera = Camera3D::new_alloc();
-    let middle = shapes::height(Kind::Queen) / 2.0;
-    camera.set_orthogonal(1.35, 0.1, 20.0);
+    let mut env = Environment::new_gd();
+    add_lights(&mut view.clone().upcast(), &mut env);
+    camera.set_environment(&env);
+    let heights = Kind::PROMOTIONS.map(|kind| set.height(Piece::new(piece.color, kind)));
+    let height = heights.into_iter().fold(0.0, f32::max);
+    let middle = height / 2.0;
+    camera.set_orthogonal(1.15 * height, 0.1, 20.0);
     camera.set_cull_mask(1);
     let back = Vector3::new(0.0, 0.55, 1.0).normalized() * 5.0;
     let at = Vector3::UP * middle;

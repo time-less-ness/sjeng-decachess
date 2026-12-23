@@ -27,6 +27,10 @@ pub struct Args {
     pub bare: bool,
     /// --self-test: play a little with a robot mouse, and stop.
     pub self_test: bool,
+    /// --pieces=Round: start with this piece set.
+    pub pieces: Option<String>,
+    /// --after=3: the picture is from 3 seconds after the last of --moves.
+    pub after: Option<f32>,
     /// --zoom=2: start nearer.
     pub zoom: Option<f32>,
 }
@@ -59,6 +63,11 @@ impl Args {
                     let num = |s: &str| s.parse().map_err(|e| bad(&e));
                     out.turn = (num(x)?, num(y)?);
                 }
+                ("--pieces", v) if !v.is_empty() => out.pieces = Some(v.into()),
+                ("--after", v) => match v.parse() {
+                    Ok(s) if s >= 0.0 => out.after = Some(s),
+                    _ => return Err(bad(&"must be seconds")),
+                },
                 ("--zoom", v) => match v.parse() {
                     Ok(z) if z > 0.0 => out.zoom = Some(z),
                     _ => return Err(bad(&"must be a number above 0")),
@@ -91,8 +100,9 @@ mod tests {
     #[test]
     fn reads_the_ones_for_the_game() {
         let a =
-            parse("--moves=e2e4,e9e7 --choose=d2 --ask=new --bare --self-test --thinking=subtle")
+            parse("--moves=e2e4,e9e7 --choose=d2 --ask=new --bare --self-test --thinking=subtle --pieces=Wood --after=1.5")
                 .unwrap();
+        assert_eq!((a.pieces.as_deref(), a.after), (Some("Wood"), Some(1.5)));
         assert_eq!(a.thinking, Some(Show::Subtle));
         assert_eq!(a.moves, ["e2e4", "e9e7"]);
         assert_eq!(
@@ -114,6 +124,8 @@ mod tests {
             "--ask=foo",
             "--thinking=1",
             "--moves",
+            "--pieces",
+            "--after=-1",
         ] {
             assert!(parse(s).is_err(), "{s}");
         }

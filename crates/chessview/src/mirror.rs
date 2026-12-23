@@ -10,44 +10,63 @@ use godot::prelude::*;
 /// Things that only the mirror camera sees.
 pub const LAYER: u32 = 1 << 1;
 
+/// The same for the second picture. It has the green of pieces with colours.
+pub const TINT: u32 = 1 << 2;
+
 pub struct Mirror {
-    view: Gd<SubViewport>,
-    camera: Gd<Camera3D>,
+    /// For `LAYER` and `TINT`.
+    views: [(Gd<SubViewport>, Gd<Camera3D>); 2],
 }
 
 impl Mirror {
     pub fn new(parent: &mut Gd<Node3D>) -> Self {
-        let mut view = SubViewport::new_alloc();
-        view.set_name("Mirror");
-        view.set_msaa_3d(Msaa::MSAA_4X);
-        view.set_update_mode(UpdateMode::ALWAYS);
-        let mut env = Environment::new_gd();
-        env.set_background(BgMode::COLOR);
-        env.set_bg_color(Color::BLACK);
-        let mut camera = Camera3D::new_alloc();
-        camera.set_environment(&env);
-        camera.set_cull_mask(LAYER);
-        view.add_child(&camera);
-        parent.add_child(&view);
-        camera.make_current();
-        Self { view, camera }
+        let views = [("Mirror", LAYER), ("MirrorTint", TINT)].map(|(name, layer)| {
+            let mut view = SubViewport::new_alloc();
+            view.set_name(name);
+            view.set_msaa_3d(Msaa::MSAA_4X);
+            view.set_update_mode(UpdateMode::ALWAYS);
+            let mut env = Environment::new_gd();
+            env.set_background(BgMode::COLOR);
+            env.set_bg_color(Color::BLACK);
+            let mut camera = Camera3D::new_alloc();
+            camera.set_environment(&env);
+            camera.set_cull_mask(layer);
+            view.add_child(&camera);
+            parent.add_child(&view);
+            camera.make_current();
+            (view, camera)
+        });
+        let mut mirror = Self { views };
+        mirror.set_colors(false);
+        mirror
     }
 
-    pub fn texture(&self) -> Option<Gd<ViewportTexture>> {
-        self.view.get_texture()
+    pub fn textures(&self) -> [Option<Gd<ViewportTexture>>; 2] {
+        [0, 1].map(|i| self.views[i].0.get_texture())
+    }
+
+    /// The second picture costs time, so it is only made for pieces with colours.
+    pub fn set_colors(&mut self, on: bool) {
+        let mode = if on {
+            UpdateMode::ALWAYS
+        } else {
+            UpdateMode::DISABLED
+        };
+        self.views[1].0.set_update_mode(mode);
     }
 
     /// Sees what `eye` sees in the top of the board, which is at height 0.
     pub fn follow(&mut self, eye: &Gd<Camera3D>, window: Vector2) {
         let size = Vector2i::new(window.x.max(2.0) as i32, window.y.max(2.0) as i32);
-        if self.view.get_size() != size {
-            self.view.set_size(size);
+        for (view, camera) in &mut self.views {
+            if view.get_size() != size {
+                view.set_size(size);
+            }
+            camera.set_projection(eye.get_projection());
+            camera.set_fov(eye.get_fov());
+            camera.set_size(eye.get_size());
+            camera.set_global_transform(mirrored(eye.get_global_transform()));
         }
-        self.camera.set_projection(eye.get_projection());
-        self.camera.set_fov(eye.get_fov());
-        self.camera.set_size(eye.get_size());
-        self.camera
-            .set_global_transform(mirrored(eye.get_global_transform()));
     }
 }
 

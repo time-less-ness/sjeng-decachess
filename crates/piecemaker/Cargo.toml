@@ -1,0 +1,12 @@
+[package]
+name = "piecemaker"
+description = "Finds, makes and completes piece sets: the files that the game loads from PieceAssets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1"
+chesscore = { path = "../chesscore" }
+# Only for its vectors. The engine does not run here.
+godot = { version = "0.5", features = ["api-4-7"] }

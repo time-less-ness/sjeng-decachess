@@ -1,4 +1,5 @@
-//! The shapes of the pieces, as formulas. Measured from the pictures of the old pieces.
+//! The shapes of the pieces, as formulas. Here: the set Round, measured from the pictures of the
+//! old pieces, and the parts that all sets use. The set Sharp is in sharp.rs.
 //!
 //! The floor is y = 0, up is y. A piece looks along -z.
 
@@ -6,10 +7,20 @@ use chesscore::Kind;
 use godot::builtin::{Vector2, Vector3};
 
 use crate::mesher::{Field, Shape, Triangles};
+use crate::sharp;
 
 /// From the units below to squares.
 pub const SCALE: f32 = 1.0 / 1.2;
-const CELL: f32 = 0.017;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Set {
+    Round,
+    Sharp,
+}
+
+impl Set {
+    pub const ALL: [Set; 2] = [Set::Round, Set::Sharp];
+}
 
 /// The numbers that all pieces have.
 struct Body {
@@ -39,53 +50,42 @@ fn body(kind: Kind) -> Body {
 }
 
 /// The top of the piece, in squares.
-pub fn height(kind: Kind) -> f32 {
+pub fn height(set: Set, kind: Kind) -> f32 {
     SCALE
-        * match kind {
-            Kind::Pawn => 0.992,
-            Kind::Rook => 1.075,
-            Kind::Knight => 1.39,
-            Kind::Bishop => 1.415,
-            Kind::Queen => 1.40,
-            Kind::King => 1.77,
+        * match set {
+            Set::Round => round_height(kind),
+            Set::Sharp => sharp::height(kind),
         }
 }
 
-/// How far a ray goes until it hits the piece. `from`: from the foot of the piece. The length
-/// of `way` is 1. A few balls are good enough for the mouse.
-pub fn hit(kind: Kind, from: Vector3, way: Vector3) -> Option<f32> {
-    let b = body(kind);
-    let top = height(kind) / SCALE;
-    let neck = |part: f32| (b.head_y * part, b.neck * 1.5);
-    let balls = [
-        (0.03, b.foot),
-        neck(0.35),
-        neck(0.5),
-        neck(0.65),
-        (b.head_y, b.head),
-        // The crown.
-        (top - 0.2, 0.2),
-    ];
-    balls
-        .into_iter()
-        .filter_map(|(y, r)| {
-            let to = Vector3::UP * y * SCALE - from;
-            let along = to.dot(way);
-            let inside = (r * SCALE).powi(2) - (to.length_squared() - along * along);
-            (inside >= 0.0 && along > 0.0).then(|| along - inside.sqrt())
-        })
-        .min_by(f32::total_cmp)
+fn round_height(kind: Kind) -> f32 {
+    match kind {
+        Kind::Pawn => 0.992,
+        Kind::Rook => 1.075,
+        Kind::Knight => 1.39,
+        Kind::Bishop => 1.415,
+        Kind::Queen => 1.40,
+        Kind::King => 1.77,
+    }
 }
 
-pub fn mesh(kind: Kind) -> Triangles {
+pub fn mesh(set: Set, kind: Kind) -> Triangles {
+    // Sharp has thinner parts.
+    let cell = match set {
+        Set::Round => 0.017,
+        Set::Sharp => 0.013,
+    };
     let b = body(kind);
-    let field = move |p: Vector3| piece(kind, &b, p);
+    let field = move |p: Vector3| match set {
+        Set::Round => piece(kind, &b, p),
+        Set::Sharp => sharp::piece(kind, p),
+    };
     let mut out = Shape {
         field: &field,
         low: Vector3::new(-0.52, -0.05, -0.56),
-        high: Vector3::new(0.52, height(kind) / SCALE + 0.06, 0.52),
+        high: Vector3::new(0.52, height(set, kind) / SCALE + 0.06, 0.52),
     }
-    .mesh(CELL);
+    .mesh(cell);
     for p in &mut out.points {
         *p *= SCALE;
     }
@@ -203,12 +203,12 @@ fn king_head(b: &Body, p: Vector3, r: f32) -> Field {
 /// No ink line is near.
 const FAR: f32 = 1.0;
 
-fn plain(d: f32) -> Field {
+pub fn plain(d: f32) -> Field {
     Field { d, ink: FAR }
 }
 
 /// Both parts, with an ink line where they meet.
-fn join(a: Field, b: Field) -> Field {
+pub fn join(a: Field, b: Field) -> Field {
     let near = if a.d < b.d { a } else { b };
     Field {
         d: near.d,
@@ -217,7 +217,7 @@ fn join(a: Field, b: Field) -> Field {
 }
 
 /// Without the part inside `hole`, with an ink line at the edge. In the hole, ink is below 0.
-fn cut(a: Field, hole: f32) -> Field {
+pub fn cut(a: Field, hole: f32) -> Field {
     Field {
         d: a.d.max(-hole),
         ink: if -hole > a.d {
@@ -228,12 +228,12 @@ fn cut(a: Field, hole: f32) -> Field {
     }
 }
 
-fn ball(p: Vector3, at: Vector3, r: f32) -> f32 {
+pub fn ball(p: Vector3, at: Vector3, r: f32) -> f32 {
     p.distance_to(at) - r
 }
 
 /// A ball at `a` and a ball at `b`, and all between them.
-fn drop(p: Vector3, a: Vector3, b: Vector3, r_a: f32, r_b: f32) -> f32 {
+pub fn drop(p: Vector3, a: Vector3, b: Vector3, r_a: f32, r_b: f32) -> f32 {
     let way = b - a;
     let length = way.length();
     let along = (p - a).dot(way) / length;
@@ -260,7 +260,7 @@ fn soft_min(a: f32, b: f32, k: f32) -> f32 {
     a.min(b) - h * h * k / 4.0
 }
 
-fn soft_max(a: f32, b: f32, k: f32) -> f32 {
+pub fn soft_max(a: f32, b: f32, k: f32) -> f32 {
     -soft_min(-a, -b, k)
 }
 
@@ -268,23 +268,32 @@ fn soft_max(a: f32, b: f32, k: f32) -> f32 {
 mod tests {
     use super::*;
 
+    fn all() -> impl Iterator<Item = (Set, Kind)> {
+        Set::ALL
+            .into_iter()
+            .flat_map(|set| Kind::ALL.map(|kind| (set, kind)))
+    }
+
     #[test]
     fn stand_on_the_floor_and_fit_a_square() {
-        for kind in Kind::ALL {
-            let m = mesh(kind);
+        for (set, kind) in all() {
+            let m = mesh(set, kind);
             let ys = || m.points.iter().map(|p| p.y);
-            assert!(ys().fold(1.0, f32::min).abs() < 0.002, "{kind:?}");
+            assert!(ys().fold(1.0, f32::min).abs() < 0.002, "{set:?} {kind:?}");
             let top = ys().fold(0.0, f32::max);
-            assert!((top - height(kind)).abs() < 0.03, "{kind:?} {top}");
+            assert!(
+                (top - height(set, kind)).abs() < 0.03,
+                "{set:?} {kind:?} {top}"
+            );
             let side = m.points.iter().map(|p| p.x.abs().max(p.z.abs()));
-            assert!(side.fold(0.0, f32::max) < 0.5, "{kind:?}");
+            assert!(side.fold(0.0, f32::max) < 0.5, "{set:?} {kind:?}");
         }
     }
 
     #[test]
     fn have_no_holes() {
-        for kind in Kind::ALL {
-            let m = mesh(kind);
+        for (set, kind) in all() {
+            let m = mesh(set, kind);
             // Each side of a triangle has a neighbour that uses it the other way.
             let key = |i: i32| {
                 let p = m.points[i as usize];
@@ -300,30 +309,19 @@ mod tests {
             let open = sides.values().filter(|n| **n != 0).count();
             assert!(
                 open * 500 < sides.len(),
-                "{kind:?}: {open} of {}",
+                "{set:?} {kind:?}: {open} of {}",
                 sides.len()
             );
         }
     }
 
     #[test]
-    fn rays_hit_the_pieces() {
-        for kind in Kind::ALL {
-            // From the side at half height, at the neck, and from above.
-            let y = height(kind) * 0.4;
-            let far = hit(kind, Vector3::new(-5.0, y, 0.0), Vector3::RIGHT).unwrap();
-            assert!((4.5..5.0).contains(&far), "{kind:?} {far}");
-            assert!(hit(kind, Vector3::UP * 9.0, Vector3::DOWN).is_some());
-            assert!(hit(kind, Vector3::new(-5.0, y, 0.6), Vector3::RIGHT).is_none());
-            // Behind the eye.
-            assert!(hit(kind, Vector3::new(5.0, y, 0.0), Vector3::RIGHT).is_none());
-        }
-    }
-
-    #[test]
     fn grow_with_their_rank() {
-        assert!(height(Kind::Pawn) < height(Kind::Rook));
-        assert!(height(Kind::Rook) < height(Kind::Knight));
-        assert!(height(Kind::Queen) < height(Kind::King));
+        for set in Set::ALL {
+            let height = |kind| height(set, kind);
+            assert!(height(Kind::Pawn) < height(Kind::Rook));
+            assert!(height(Kind::Rook) < height(Kind::Knight));
+            assert!(height(Kind::Queen) < height(Kind::King));
+        }
     }
 }

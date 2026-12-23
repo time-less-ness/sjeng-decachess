@@ -1,9 +1,10 @@
 //! A camera that moves around the board. No Godot nodes here, only numbers.
 
-use chesscore::BoardSize;
+use chesscore::{BoardSize, Setup};
 use godot::builtin::{Vector2, Vector3};
 
 use crate::board::FRAME;
+use crate::tray;
 
 /// Of the picture of the old board, in degrees.
 const CLASSIC_YAW: f32 = -41.0;
@@ -14,7 +15,7 @@ const PITCH_MIN: f32 = 8.0;
 const PITCH_MAX: f32 = 89.9;
 const NEAREST: f32 = 2.5;
 const DEGREES_PER_PIXEL: f32 = 0.25;
-/// The board takes this part of the window in the classic view.
+/// The board with the captured pieces beside it takes this part of the window in the classic view.
 const FILL: f32 = 0.94;
 /// How fast the camera follows (1/s).
 const FOLLOW: f32 = 14.0;
@@ -70,7 +71,8 @@ impl Pose {
         (way.y < -0.05).then(|| eye - way * (eye.y / way.y))
     }
 
-    /// The view of the old picture, with all of the board in the window.
+    /// The view of the old picture, with all of the board and the captured pieces in the window.
+    /// `half`: half the size of all that must be seen.
     /// `yaw`: from white's side, or half a turn more for black.
     fn classic(half: Vector2, window: Window, yaw: f32) -> Self {
         let mut pose = Self {
@@ -80,7 +82,7 @@ impl Pose {
             target: Vector3::ZERO,
             shift: Vector2::ZERO,
         };
-        let (x, z) = (half.x + FRAME, half.y + FRAME);
+        let (x, z) = (half.x, half.y);
         let corners = [(x, z), (-x, z), (-x, -z), (x, -z)];
         // Each round gets nearer to the best distance and centre.
         for _ in 0..30 {
@@ -131,7 +133,10 @@ impl Window {
 }
 
 pub struct Orbit {
+    /// Half the size of the squares.
     half: Vector2,
+    /// The same with the frame, and the captured pieces beside it.
+    whole: Vector2,
     window: Window,
     /// Nothing has moved since the classic view.
     is_classic: bool,
@@ -144,12 +149,14 @@ pub struct Orbit {
 
 impl Orbit {
     /// `black`: the player sits on black's side.
-    pub fn new(size: BoardSize, window: Window, black: bool) -> Self {
+    pub fn new(size: BoardSize, setup: Setup, window: Window, black: bool) -> Self {
         let half = Vector2::new(size.files() as f32, size.ranks() as f32) / 2.0;
+        let whole = half + Vector2::new(FRAME + tray::room(size, setup), FRAME);
         let yaw = CLASSIC_YAW + if black { 180.0 } else { 0.0 };
-        let pose = Pose::classic(half, window, yaw);
+        let pose = Pose::classic(whole, window, yaw);
         Self {
             half,
+            whole,
             window,
             is_classic: true,
             is_flipped: false,
@@ -174,7 +181,7 @@ impl Orbit {
     /// Back to the view of the old picture.
     pub fn classic(&mut self) {
         self.is_classic = true;
-        self.want = Pose::classic(self.half, self.window, self.yaw);
+        self.want = Pose::classic(self.whole, self.window, self.yaw);
         // Take the short way round.
         self.want.yaw += 360.0 * ((self.now.yaw - self.yaw) / 360.0).round();
     }
@@ -258,7 +265,7 @@ impl Orbit {
 
     /// From the eye to the board when all of the board is in the window.
     pub fn whole(&self) -> f32 {
-        Pose::classic(self.half, self.window, self.yaw).distance
+        Pose::classic(self.whole, self.window, self.yaw).distance
     }
 
     pub fn eye(&self) -> Vector3 {
@@ -280,15 +287,20 @@ mod tests {
 
     /// The box around the board on the screen: low, high.
     fn seen(o: &Orbit) -> (Vector2, Vector2) {
-        let (x, z) = (o.half.x + FRAME, o.half.y + FRAME);
+        let (x, z) = (o.whole.x, o.whole.y);
         let corners = [(x, z), (-x, z), (-x, -z), (x, -z)];
         let p = corners.map(|(x, z)| o.now.on_screen(Vector3::new(x, 0.0, z)));
         let low = p.iter().fold(p[0], |a, b| a.coord_min(*b));
         (low, p.iter().fold(p[0], |a, b| a.coord_max(*b)))
     }
 
+    fn new(size: &str, window: Window, black: bool) -> Orbit {
+        let size = size.parse().unwrap();
+        Orbit::new(size, Setup::for_size(size), window, black)
+    }
+
     fn orbit() -> Orbit {
-        Orbit::new("10x10".parse().unwrap(), window(1.6, 0.0), false)
+        new("10x10", window(1.6, 0.0), false)
     }
 
     fn settle(o: &mut Orbit) {
@@ -301,7 +313,7 @@ mod tests {
         let eye = orbit().eye();
         assert!(eye.x < 0.0 && eye.z > 0.0 && eye.y > 0.0);
         // For black: the opposite corner.
-        let black = Orbit::new("10x10".parse().unwrap(), window(1.6, 0.0), true).eye();
+        let black = new("10x10", window(1.6, 0.0), true).eye();
         assert!(black.distance_to(Vector3::new(-eye.x, eye.y, -eye.z)) < 1e-2);
     }
 
@@ -309,8 +321,8 @@ mod tests {
     fn classic_view_shows_the_whole_board() {
         for size in ["8x8", "10x10", "14x18", "26x8", "8x26", "26x26"] {
             for (aspect, black) in [(0.6, false), (1.0, true), (1.6, false), (2.4, true)] {
-                let o = Orbit::new(size.parse().unwrap(), window(aspect, 0.0), black);
-                let (x, z) = (o.half.x + FRAME, o.half.y + FRAME);
+                let o = new(size, window(aspect, 0.0), black);
+                let (x, z) = (o.whole.x, o.whole.y);
                 let mut most = 0f32;
                 for (x, z) in [(x, z), (-x, z), (-x, -z), (x, -z)] {
                     let p = o.now.on_screen(Vector3::new(x, 0.0, z));
@@ -365,7 +377,7 @@ mod tests {
         let mut o = orbit();
         o.flip();
         settle(&mut o);
-        let black = Orbit::new("10x10".parse().unwrap(), window(1.6, 0.0), true);
+        let black = new("10x10", window(1.6, 0.0), true);
         assert!(o.eye().distance_to(black.eye()) < 0.01);
         // The classic view stays on this side.
         o.classic();

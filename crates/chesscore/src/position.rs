@@ -152,6 +152,13 @@ impl Position {
         self.undo.iter().map(|u| u.mv)
     }
 
+    /// The captures made on this `Position`: the place of the move in `history`, the move, and
+    /// the piece that it took.
+    pub fn captures(&self) -> impl Iterator<Item = (usize, Move, Piece)> + '_ {
+        let all = self.undo.iter().enumerate();
+        all.filter_map(|(i, u)| Some((i, u.mv, u.captured?)))
+    }
+
     pub(crate) fn put(&mut self, sq: Sq, piece: Piece) {
         debug_assert_eq!(self.cells[sq as usize], Cell::Empty);
         let list = &mut self.pieces[piece.color as usize];

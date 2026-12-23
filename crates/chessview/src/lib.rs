@@ -5,14 +5,13 @@ mod board;
 mod figures;
 mod game;
 mod hand;
-mod mesher;
 mod mirror;
 mod orbit;
 mod pieces;
 mod play;
 mod selftest;
-mod shapes;
 mod thoughts;
+mod tray;
 mod ui;
 
 use godot::prelude::*;

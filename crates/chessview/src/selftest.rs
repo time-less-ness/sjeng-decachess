@@ -12,7 +12,7 @@ use crate::thoughts::Show;
 use crate::ui::Command;
 
 /// All must be done after this many seconds.
-const LIMIT: f32 = 30.0;
+const LIMIT: f32 = 45.0;
 
 #[derive(Default)]
 pub struct SelfTest {
@@ -250,6 +250,49 @@ impl SelfTest {
                 send(game, Command::Cancel);
                 Ok(true)
             }
+            // A capture: the taker changes its look, and the taken piece lies beside the board.
+            49 => {
+                let mut config = Config::for_size("10x10".parse().unwrap());
+                config.players = [Player::Human; 2];
+                send(game, Command::New(config));
+                Ok(true)
+            }
+            50 => {
+                check(looks(game) == (0, 0, 0), "captured pieces in a new game")?;
+                for name in ["e2e4", "d9d7", "e4e5", "d7d6", "e5d6"] {
+                    let mut position = game.play.as_ref().unwrap().position().clone();
+                    let mv = position.parse_move(name).ok_or(name)?;
+                    game.make(mv);
+                }
+                Ok(true)
+            }
+            51 => Ok(calm(game, 5)),
+            52 => {
+                check(looks(game) == (1, 0, 1), "the capture is not shown")?;
+                // Another set, if there is one. All else stays.
+                self.mouse = vec![Mouse::Key('p')];
+                Ok(true)
+            }
+            53 => {
+                check(
+                    game.set_now != 0 || game.sets.len() == 1,
+                    "not another piece set",
+                )?;
+                check(looks(game) == (1, 0, 1), "a new set changed the captures")?;
+                send(game, Command::Pieces(0));
+                send(game, Command::Undo);
+                Ok(true)
+            }
+            54 => Ok(calm(game, 4)),
+            55 => check(looks(game) == (0, 0, 0), "undo keeps the capture"),
+            56 => {
+                send(game, Command::Forward);
+                Ok(true)
+            }
+            57 => Ok(calm(game, 5)),
+            58 => check(looks(game) == (1, 0, 1), "redo does not show the capture"),
+            // After some seconds the taker is normal again.
+            59 => Ok(looks(game) == (0, 0, 1)),
             _ => {
                 self.end(game, Ok(()));
                 Ok(false)
@@ -290,6 +333,11 @@ impl SelfTest {
         self.wait = u32::MAX;
         game.base_tree().quit_ex().exit_code(code).done();
     }
+}
+
+/// `Figures::count`.
+fn looks(game: &ChessGame) -> (usize, usize, usize) {
+    game.figures.as_ref().unwrap().count()
 }
 
 fn sq(game: &ChessGame, file: u8, rank: u8) -> Sq {

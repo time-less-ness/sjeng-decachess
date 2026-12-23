@@ -19,6 +19,9 @@ uniform float yin_yang_radius = 0.5;
 
 // The pieces from below, upside down. See mirror.gdshaderinc.
 uniform sampler2D mirror : filter_linear, repeat_disable;
+// The second picture, for pieces with colours.
+uniform sampler2D mirror_tint : filter_linear, repeat_disable;
+uniform bool has_tint = false;
 uniform float reflection = 1.0;
 // Each tile leans a little its own way (radians), so reflections break at the tile edges.
 uniform float lean = 0.012;
@@ -171,9 +174,15 @@ vec3 marked(float v, float pixel) {
 	return color;
 }
 
-// The reflection at a pixel: red, strength, blue.
-vec3 leaned(vec2 screen, vec2 window, vec2 dx, vec2 dy) {
-	vec3 straight = texture(mirror, vec2(screen.x, 1.0 - screen.y)).rgb;
+vec4 mirror_at(vec2 screen) {
+	vec2 at = vec2(screen.x, 1.0 - screen.y);
+	vec3 c = texture(mirror, at).rgb;
+	return vec4(c, has_tint ? texture(mirror_tint, at).r : c.r);
+}
+
+// The reflection at a pixel: red, strength, blue, green.
+vec4 leaned(vec2 screen, vec2 window, vec2 dx, vec2 dy) {
+	vec4 straight = mirror_at(screen);
 	vec2 cell = floor(place + squares * 0.5);
 	float det = dx.x * dy.y - dx.y * dy.x;
 	if (straight.g < 0.01 || abs(det) < 1e-12) {
@@ -186,21 +195,21 @@ vec3 leaned(vec2 screen, vec2 window, vec2 dx, vec2 dy) {
 	// From squares on the board to pixels.
 	vec2 pixels = vec2(off.x * dy.y - off.y * dy.x, off.y * dx.x - off.x * dx.y) / det;
 	screen += clamp(pixels, vec2(-12.0), vec2(12.0)) / window;
-	return texture(mirror, vec2(screen.x, 1.0 - screen.y)).rgb;
+	return mirror_at(screen);
 }
 
 // The same, spread as a rough surface does it: more for high points, and sharp at the foot.
-vec3 reflected(vec2 screen, vec2 window, vec2 dx, vec2 dy) {
-	vec3 centre = leaned(screen, window, dx, dy);
+vec4 reflected(vec2 screen, vec2 window, vec2 dx, vec2 dy) {
+	vec4 centre = leaned(screen, window, dx, dy);
 	// Pixels for one square: from the side that the view does not make shorter.
 	float square = 1.0 / max(min(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-5);
 	const int TAPS = 24;
-	vec3 sum = centre;
+	vec4 sum = centre;
 	for (int i = 1; i < TAPS; i++) {
 		float part = sqrt(float(i) / float(TAPS));
 		float angle = float(i) * 2.39996;
 		vec2 off = part * rough * square * vec2(cos(angle), sin(angle));
-		vec3 tap = leaned(screen + off / window, window, dx, dy);
+		vec4 tap = leaned(screen + off / window, window, dx, dy);
 		// A point spreads only as far as its height lets it.
 		sum += tap.g > 0.01 && part <= mirror_height(tap.g) ? tap : centre;
 	}
@@ -217,7 +226,7 @@ void fragment() {
 		sum += paint(place + dx * o.x + dy * o.y);
 	}
 	// The numbers are screen brightness. Godot wants linear light.
-	vec3 r = reflected(SCREEN_UV, VIEWPORT_SIZE, dx, dy) * reflection;
-	vec3 v = marked(sum / 12.0, length(vec2(length(dx), length(dy)))) * (1.0 - r.g) + r.rrb * vec3(1.0, 0.98, 1.0);
+	vec4 r = reflected(SCREEN_UV, VIEWPORT_SIZE, dx, dy) * reflection;
+	vec3 v = marked(sum / 12.0, length(vec2(length(dx), length(dy)))) * (1.0 - r.g) + r.rab * vec3(1.0, 0.98, 1.0);
 	ALBEDO = mix(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, step(v, vec3(0.04045)));
 }

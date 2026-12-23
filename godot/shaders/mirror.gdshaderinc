@@ -1,6 +1,7 @@
-// For all that the mirror camera sees. The pieces have almost no colour, so the green
-// channel of its picture has the strength of the reflection (0: nothing there). Red and blue
-// are multiplied by the strength.
+// For all that the mirror camera sees. The green channel of its picture has the strength of the
+// reflection (0: nothing there). Red and blue are multiplied by the strength. The pieces of the
+// game have almost no colour, so their green is the same as red. For pieces with other colours
+// there is a second picture, which has green in the red channel.
 
 vec3 to_linear(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));

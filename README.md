@@ -13,6 +13,9 @@ The engine is a Rust port of [Sjeng](https://sjeng.org). The 3D board runs in
 - 8 engine levels.
 - Each side can be a human or the computer.
 - Undo, redo, and a move list.
+- Piece sets from 3D files. You can change the set during a game.
+- A piece that captures looks different for 5 seconds, then slowly goes back to normal.
+- Captured pieces lie beside the board, at the right hand of the player who took them.
 - A 3D view that you can turn, move, and zoom.
 - Thinking display: ribbons of light show the moves that the computer looks at. It is
   off by default. Press T to turn it on.
@@ -60,6 +63,9 @@ make run SIZE=12x10    # files x ranks
 make check             # tests, and a robot mouse that plays in the game
 ```
 
+`make` also makes the chess pieces, in the folder `PieceAssets`. Git ignores this folder. If you do
+not use `make`, download `ChessPieces.zip` and unzip it into `PieceAssets`.
+
 If `make` does not find Godot, give the path: `make run GODOT=/path/to/godot`.
 
 ## Controls
@@ -73,6 +79,7 @@ Click a piece, then its target. Or drag the piece. Drag from any other place to 
 | Space | The computer moves now |
 | N | New game |
 | T | Thinking display: off (default), subtle, full |
+| P | Next piece set |
 | C | Classic view |
 | F | Flip the board: the view of the other player |
 | H | Hide or show the panel |
@@ -92,12 +99,92 @@ In the thinking display, a wide arrow had much search work. Arrows with no ghost
 moves that the computer looks at now. A ring shows a piece that a move takes. Low levels do not
 look far, so they show fewer moves.
 
+## Piece sets
+
+Each folder in `PieceAssets` that has a file `pieces.json` is a piece set. The name of the folder is
+the name of the set. Select a set in the panel, or press P. The game looks for sets when it starts.
+
+```
+PieceAssets/
+  Round/                 made by make: do not change it, copy it
+    pieces.json
+    normal/              pawn, knight, bishop, rook, queen, king
+    capturing/
+    captured/
+  Sharp/                 made by make: harder shapes, with spikes
+    ...
+  My Set/
+    ...
+```
+
+### A new set
+
+Make a folder in `PieceAssets` and put your meshes (`.glb`) in it. Start the game: it makes the
+folders, moves the meshes into them, and writes the other files. Or type
+`make set DIR="PieceAssets/My Set"`. Neither changes what is in a file that is there.
+
+- 6 meshes: one for each piece, in `normal`, or directly in the folder of the set.
+- 12: also one for each side. The name has `white` or `black` in it: `White-Pawn.glb`, `BlackKing.glb`.
+- 18 or 36: also one for each look, in `normal`, `capturing` and `captured`, or with one of these
+  words in the name.
+- Numbers in place of the names of the pieces, as in `White-01.glb`: they are king, queen, rook,
+  bishop, knight, pawn. If there are only 5, the first one is the queen and also the king, 20% larger.
+
+You can mix these. A look with no mesh uses the normal one, at the same size. For `captured`, the
+tool lays it on its side. If you change a normal mesh later, delete its files in `captured`, and
+the tool makes them again.
+
+The tool expects the front of each mesh along -Y in Blender, as most people model. So the new
+`pieces.json` turns all pieces by 180 degrees, also your captured meshes. If a piece looks the wrong
+way, change its number there.
+
+### All files of a set
+
+Each of the three folders needs a file for each piece. The game uses the first of these that it finds:
+`white-pawn.glb`, `white-pawn.json`, `pawn.glb`, `pawn.json` (or `black-...`). Capital letters are
+also good.
+
+**`.glb`: a mesh** with its own shape and materials.
+
+- One unit is one square. The floor is y = 0, and the piece stands at x = 0, z = 0.
+- The front of the piece looks along -z. In Blender, with the usual glTF export, this is +Y.
+- A captured piece must lie on the floor. Its top points along -z.
+- For another direction, use `turn` and `turn-captured` in `pieces.json`: see below.
+- If white and black have different colours, make a file for each.
+- The game uses base colour, the colours of the points (vertex colours), textures, and the other usual glTF materials. It does not use
+  animations or bones.
+- The name `classic` for a material is reserved: the game paints it with its own black and white.
+  Then the texture coordinate u is the distance to the nearest ink line (1: no line is near), and v
+  is the height, from 0 to 1.
+
+**`.json`: a placeholder** that uses another mesh. All names are optional:
+
+```json
+{ "mesh": "normal/pawn.glb", "scale": 1.1, "rotate": [0, 90, -92.4], "move": [0, 0.22, 0.41] }
+```
+
+- `mesh`: a file in the set. Default: the normal look of the same piece.
+- `scale`: one number, or `[x, y, z]`.
+- `rotate`: degrees around x, y, z. The game turns around z first, then x, then y.
+- `move`: in squares. Scale is first, then rotate, then move.
+
+**`pieces.json`** can be `{}`. It can turn pieces on the board around the up axis, in degrees. The
+default is 0 for white and 180 for black:
+
+```json
+{ "turn": { "white-knight": 53, "queen": 143 } }
+```
+
+`turn-captured` is the same for the captured pieces. The default is 0 for both sides. The game always
+adds a small random turn, so that they do not lie in a perfect line.
+
 ## Code
 
 | Path | Contents |
 |---|---|
 | `crates/chesscore` | Rules and engine. Does not use Godot. |
 | `crates/chessview` | Godot extension: board, pieces, camera, and panel |
+| `crates/piecemaker` | Finds and completes piece sets, and makes Round and Sharp from formulas |
 | `godot` | Godot project and shaders |
 | `dev` | Start picture of the C version, for `make compare` |
 
@@ -111,6 +198,8 @@ make match SIZE=14x14 A="level=4" B="level=3"    # the engine against itself
 Other tools:
 
 ```bash
+make pieces               # the sets Round and Sharp, and ChessPieces.zip
+make set DIR="PieceAssets/My Set"    # write the missing files of a new set
 make edit                 # open the Godot editor
 make shot ARGS="--top"    # a picture to out/shot.png
 make compare              # the C version and this one side by side (needs ImageMagick)
@@ -122,7 +211,6 @@ make compare              # the C version and this one side by side (needs Image
    - Make books for other sizes: `make book SIZE=12x10`. The engine plays against itself.
    - Can one playbook be adapted to many sizes with heuristics?
  - Extra rows of pawns
- - Different piece sets from 3D models
 
 ## Credits
 

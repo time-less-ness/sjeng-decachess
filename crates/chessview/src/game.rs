@@ -1,9 +1,12 @@
+use std::path::Path;
+
 use chesscore::{Color as Side, Level, Move, Position, Sq};
 use godot::classes::camera_3d::ProjectionType;
 use godot::classes::environment::BgMode;
 use godot::classes::{
-    Camera3D, Environment, Input, InputEvent, InputEventKey, InputEventMagnifyGesture,
-    InputEventMouseButton, InputEventMouseMotion, InputEventPanGesture, Os, WorldEnvironment,
+    Camera3D, DisplayServer, Environment, Input, InputEvent, InputEventKey,
+    InputEventMagnifyGesture, InputEventMouseButton, InputEventMouseMotion, InputEventPanGesture,
+    Os, ProjectSettings, WorldEnvironment,
 };
 use godot::global::{Key, MouseButton, MouseButtonMask};
 use godot::prelude::*;
@@ -14,11 +17,13 @@ use crate::figures::Figures;
 use crate::hand::{drag, natural_scroll, two_fingers, Act, Keys};
 use crate::mirror::{self, Mirror};
 use crate::orbit::{Orbit, Window, FIELD_OF_VIEW};
-use crate::pieces::PieceSet;
+use crate::pieces::{add_lights, PieceSet};
 use crate::play::{Config, Play, Player};
 use crate::selftest::SelfTest;
 use crate::thoughts::{Show, Thoughts};
 use crate::ui::{Command, Ui};
+use piecemaker::fill;
+use piecemaker::sets::{self, Place, MANIFEST};
 
 const WHEEL_ZOOM: f32 = 1.1;
 /// The pieces float this far above the board. The gap to the reflection is two times this, so
@@ -53,7 +58,12 @@ pub struct ChessGame {
     pub camera: Option<Gd<Camera3D>>,
     mirror: Option<Mirror>,
     natural_scroll: bool,
-    set: Option<PieceSet>,
+    /// All piece sets on the disk, and the number of the one in use.
+    pub sets: Vec<Place>,
+    pub set_now: usize,
+    pub set: Option<PieceSet>,
+    /// The pieces are this far above the board.
+    lift: f32,
     board: Option<Board>,
     pub figures: Option<Figures>,
     pub play: Option<Play>,
@@ -80,26 +90,29 @@ impl INode3D for ChessGame {
         match Args::parse(args.as_slice().iter().map(GString::to_string)) {
             Ok(args) => self.args = args,
             Err(e) => {
-                godot_error!("{e}");
-                self.base().get_tree().quit_ex().exit_code(2).done();
-                return;
+                return self.give_up(&e, false);
             }
+        }
+        if let Err(e) = self.find_pieces() {
+            // A person with no terminal must also see why.
+            return self.give_up(&e, self.args.shot.is_none() && !self.args.self_test);
         }
         let mut env = Environment::new_gd();
         env.set_background(BgMode::COLOR);
         env.set_bg_color(Color::WHITE);
+        add_lights(&mut self.to_gd().upcast(), &mut env);
         let mut world = WorldEnvironment::new_alloc();
         world.set_environment(&env);
         self.base_mut().add_child(&world);
         self.natural_scroll = natural_scroll();
         let mut me: Gd<Node3D> = self.to_gd().upcast();
         self.mirror = Some(Mirror::new(&mut me));
-        self.set = Some(PieceSet::new(LIFT));
 
         let mut thoughts = Thoughts::new(&mut me);
         thoughts.show = self.args.thinking.unwrap_or_default();
         self.thoughts = Some(thoughts);
-        let mut ui = Ui::new(&mut me);
+        let names: Vec<String> = self.sets.iter().map(|s| s.name.clone()).collect();
+        let mut ui = Ui::new(&mut me, &names);
         if self.args.bare || self.args.old || self.args.top {
             ui.hide();
         }
@@ -107,7 +120,7 @@ impl INode3D for ChessGame {
 
         let mut camera = Camera3D::new_alloc();
         camera.set_fov(FIELD_OF_VIEW);
-        camera.set_cull_mask(!mirror::LAYER & 0xf_ffff);
+        camera.set_cull_mask(!(mirror::LAYER | mirror::TINT) & 0xf_ffff);
         self.base_mut().add_child(&camera);
         self.camera = Some(camera.clone());
         let mut config = Config::for_size(self.args.size);
@@ -141,6 +154,10 @@ impl INode3D for ChessGame {
     }
 
     fn process(&mut self, delta: f64) {
+        if self.set.is_none() {
+            // It could not start.
+            return;
+        }
         let window = self.free_window();
         if let Some(orbit) = &mut self.orbit {
             orbit.set_window(window);
@@ -213,6 +230,100 @@ impl ChessGame {
         self.base().get_viewport().expect("the game is in the tree")
     }
 
+    /// It cannot start. `show`: also in a window.
+    fn give_up(&mut self, why: &str, show: bool) {
+        godot_error!("{why}");
+        let can_ask = DisplayServer::singleton().get_name().to_string() != "headless";
+        if show && can_ask {
+            Os::singleton().alert_ex(why).title("Chess").done();
+        }
+        self.base().get_tree().quit_ex().exit_code(2).done();
+    }
+
+    /// Finds the piece sets, and loads the one to start with.
+    fn find_pieces(&mut self) -> Result<(), String> {
+        let project = ProjectSettings::singleton().globalize_path("res://");
+        let program = Os::singleton().get_executable_path();
+        // Beside the project folder, or beside the program.
+        let folders: Vec<_> = [project, program]
+            .iter()
+            .filter_map(|p| Some(Path::new(&p.to_string()).parent()?.join(sets::FOLDER)))
+            .collect();
+        self.sets = sets::find(&folders);
+        // A person can add only the meshes: then put them in folders and write the other files.
+        self.sets.retain(|p| match fill::fill(&p.path) {
+            Ok(done) => {
+                for (from, to) in &done.moved {
+                    godot_print!("piece set {}: {from} is now {to}", p.name);
+                }
+                if !done.new.is_empty() {
+                    godot_print!("piece set {}: made {} files", p.name, done.new.len());
+                }
+                true
+            }
+            Err(e) => {
+                godot_warn!("piece set {}: {e}", p.name);
+                p.path.join(MANIFEST).is_file()
+            }
+        });
+        if self.sets.is_empty() {
+            return Err(format!(
+                "There are no chess pieces. Unzip ChessPieces.zip into the folder {}, or type \
+                 \"make pieces\".",
+                folders[0].display()
+            ));
+        }
+        let name = self.args.pieces.as_deref().unwrap_or("Round");
+        self.set_now = match self.sets.iter().position(|s| s.name == name) {
+            Some(i) => i,
+            None if self.args.pieces.is_none() => 0,
+            None => {
+                let names: Vec<_> = self.sets.iter().map(|s| s.name.as_str()).collect();
+                let names = names.join(", ");
+                return Err(format!("no piece set {name}. There are: {names}"));
+            }
+        };
+        self.set = Some(self.load_set(self.set_now)?);
+        Ok(())
+    }
+
+    fn load_set(&self, number: usize) -> Result<PieceSet, String> {
+        let place = &self.sets[number];
+        PieceSet::load(place, self.lift).map_err(|e| format!("piece set {}: {e}", place.name))
+    }
+
+    /// Another piece set in the same game. If it has an error, the old one stays.
+    fn change_set(&mut self, number: usize) {
+        if number == self.set_now || number >= self.sets.len() {
+            return;
+        }
+        let set = match self.load_set(number) {
+            Ok(set) => set,
+            Err(e) => return godot_error!("{e}"),
+        };
+        if let Some(figures) = &mut self.figures {
+            figures.change_set(&set);
+        }
+        // The ghosts come again with the new pieces.
+        if let Some(thoughts) = &mut self.thoughts {
+            thoughts.clear();
+        }
+        self.set = Some(set);
+        self.set_now = number;
+        self.use_colors();
+    }
+
+    /// Tells the reflections if the pieces have colours.
+    fn use_colors(&mut self) {
+        let on = self.set.as_ref().is_some_and(PieceSet::has_colors);
+        if let Some(mirror) = &mut self.mirror {
+            mirror.set_colors(on);
+        }
+        if let Some(board) = &mut self.board {
+            board.set_colors(on);
+        }
+    }
+
     fn free_window(&self) -> Window {
         let covered = self.ui.as_ref().map_or(0.0, Ui::covered);
         Window::new(self.window_size(), covered)
@@ -231,8 +342,9 @@ impl ChessGame {
         }
         let window = self.free_window();
         let black = config.seen_from() == Side::Black;
-        let orbit = Orbit::new(size, window, black);
+        let orbit = Orbit::new(size, config.setup, window, black);
         let lift = (LIFT_FAR * orbit.whole()).max(LIFT);
+        self.lift = lift;
         self.orbit = Some(orbit);
 
         if let Some(old) = self.board.take() {
@@ -242,12 +354,14 @@ impl ChessGame {
             old.free();
         }
         let mut me: Gd<Node3D> = self.to_gd().upcast();
-        let mirror = self.mirror.as_ref().and_then(Mirror::texture);
+        let mirror = self.mirror.as_ref().map(Mirror::textures);
+        let mirror = mirror.unwrap_or_default();
         self.board = Some(Board::new(&mut me, size, mirror));
         if let Some(set) = &mut self.set {
             set.set_lift(lift);
         }
         self.figures = Some(Figures::new(&mut me, lift));
+        self.use_colors();
 
         let seed = godot::classes::Time::singleton().get_unix_time_from_system() as u64;
         self.play = Some(Play::new(config, seed));
@@ -309,6 +423,7 @@ impl ChessGame {
         self.show_marks();
         if let (Some(ui), Some(play)) = (&mut self.ui, &self.play) {
             ui.show(play);
+            ui.show_pieces(self.set_now);
             if let Some(thoughts) = &self.thoughts {
                 ui.show_thought(thoughts.show, self.words.as_ref().map(|w| w.1.as_str()));
             }
@@ -351,6 +466,7 @@ impl ChessGame {
                     thoughts.show = show;
                 }
             }
+            Command::Pieces(number) => self.change_set(number),
             Command::Level(level) => play.set_level(level),
             Command::Classic => {
                 if let Some(orbit) = &mut self.orbit {
@@ -406,6 +522,9 @@ impl ChessGame {
             Key::T => {
                 let show = self.thoughts.as_ref().map_or(Show::Off, |t| t.show);
                 ui.send(Command::Thinking(show.next()));
+            }
+            Key::P if !self.sets.is_empty() => {
+                ui.send(Command::Pieces((self.set_now + 1) % self.sets.len()));
             }
             _ => {}
         }
@@ -648,7 +767,11 @@ impl ChessGame {
         } = self.args.clone();
         self.pointer = Vector2::new(-1.0, -1.0);
         let find = |p: &Position, name: &str| p.clone().parse_move(name);
-        for name in moves {
+        let count = moves.len();
+        for (i, name) in moves.into_iter().enumerate() {
+            if i + 1 == count && self.args.after.is_some() {
+                self.show_position(false);
+            }
             let play = self.play.as_mut().expect("made before");
             match find(play.position(), &name) {
                 Some(mv) if play.is_open() => play.play(mv),
@@ -661,7 +784,10 @@ impl ChessGame {
                 .expect("made before")
                 .hand_over(Level::new(6));
         }
-        self.show_position(false);
+        self.show_position(self.args.after.is_some());
+        if let (Some(after), Some(figures)) = (self.args.after, &mut self.figures) {
+            figures.update(after);
+        }
         if let (Some(name), Some(play)) = (choose, &self.play) {
             self.chosen = play.position().parse_sq(&name);
         }

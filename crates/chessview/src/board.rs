@@ -16,7 +16,7 @@ pub const FRAME: f32 = 0.86;
 /// From the squares to the inner line of the frame.
 const LINE: f32 = 0.11;
 const CORNER: f32 = 0.25;
-const THICKNESS: f32 = 0.07;
+pub const THICKNESS: f32 = 0.07;
 const INK: Color = Color::from_rgb(0.02, 0.02, 0.02);
 const LABEL_SIZE: f32 = 0.4;
 
@@ -42,27 +42,30 @@ pub mod mark {
 
 pub struct Board {
     node: Gd<Node3D>,
+    /// The paint of the top.
+    top: Gd<ShaderMaterial>,
     size: BoardSize,
     marks: Vec<u8>,
     texture: Gd<ImageTexture>,
 }
 
 impl Board {
-    /// `mirror`: the picture for the reflections.
+    /// `mirror`: the pictures for the reflections, `Mirror::textures`.
     pub fn new(
         parent: &mut Gd<Node3D>,
         size: BoardSize,
-        mirror: Option<Gd<ViewportTexture>>,
+        mirror: [Option<Gd<ViewportTexture>>; 2],
     ) -> Self {
         let marks = vec![0; size.files() as usize * size.ranks() as usize];
         let mut texture = ImageTexture::new_gd();
         if let Some(image) = marks_image(size, &marks) {
             texture.set_image(&image);
         }
-        let node = new_board(size, mirror, &texture);
+        let (node, top) = new_board(size, mirror, &texture);
         parent.add_child(&node);
         Self {
             node,
+            top,
             size,
             marks,
             texture,
@@ -71,6 +74,11 @@ impl Board {
 
     pub fn free(mut self) {
         self.node.queue_free();
+    }
+
+    /// Some pieces have colours: use both pictures of the reflections.
+    pub fn set_colors(&mut self, on: bool) {
+        self.top.set_shader_parameter("has_tint", &on.to_variant());
     }
 
     /// The marks of all squares: a1, b1, ... then rank 2.
@@ -100,12 +108,13 @@ pub fn square_at(size: BoardSize, place: Vector3) -> Option<(u8, u8)> {
 
 fn new_board(
     size: BoardSize,
-    mirror: Option<Gd<ViewportTexture>>,
+    mirror: [Option<Gd<ViewportTexture>>; 2],
     marks: &Gd<ImageTexture>,
-) -> Gd<Node3D> {
+) -> (Gd<Node3D>, Gd<ShaderMaterial>) {
     let mut board = Node3D::new_alloc();
     board.set_name("Board");
-    board.add_child(&slab(size, mirror, marks));
+    let (slab, top) = slab(size, mirror, marks);
+    board.add_child(&slab);
     for file in 0..size.files() {
         let name = ((b'a' + file) as char).to_string();
         let x = square_centre(size, file, 0).x;
@@ -125,7 +134,7 @@ fn new_board(
         far.rotate_y(std::f32::consts::PI);
         board.add_child(&far);
     }
-    board
+    (board, top)
 }
 
 /// Labels are this far above the board.
@@ -177,9 +186,9 @@ fn label(text: &str) -> Gd<Label3D> {
 
 fn slab(
     size: BoardSize,
-    mirror: Option<Gd<ViewportTexture>>,
+    [mirror, tint]: [Option<Gd<ViewportTexture>>; 2],
     marks: &Gd<ImageTexture>,
-) -> Gd<MeshInstance3D> {
+) -> (Gd<MeshInstance3D>, Gd<ShaderMaterial>) {
     let half =
         Vector2::new(size.files() as f32, size.ranks() as f32) / 2.0 + Vector2::new(FRAME, FRAME);
     let outline = round_rect(half, CORNER);
@@ -206,6 +215,7 @@ fn slab(
     let squares = Vector2::new(size.files() as f32, size.ranks() as f32);
     paint.set_shader_parameter("marks", &marks.to_variant());
     paint.set_shader_parameter("mirror", &mirror.to_variant());
+    paint.set_shader_parameter("mirror_tint", &tint.to_variant());
     paint.set_shader_parameter("squares", &squares.to_variant());
     paint.set_shader_parameter("line_at", &LINE.to_variant());
     paint.set_shader_parameter("edge_at", &FRAME.to_variant());
@@ -219,7 +229,7 @@ fn slab(
     let mut node = MeshInstance3D::new_alloc();
     node.set_name("Slab");
     node.set_mesh(&mesh);
-    node
+    (node, paint)
 }
 
 fn add_surface(mesh: &mut Gd<ArrayMesh>, points: &[Vector3], index: Vec<i32>) {
