@@ -14,8 +14,18 @@ The engine is a Rust port of [Sjeng](https://sjeng.org). The 3D board runs in
 - Each side can be a human or the computer.
 - Undo, redo, and a move list.
 - A 3D view that you can turn, move, and zoom.
-- Thinking display: ribbons of light show the moves that the computer looks at. You can turn
-  it off.
+- Thinking display: ribbons of light show the moves that the computer looks at. It is
+  off by default. Press T to turn it on.
+
+## Thinking display
+
+Full: ribbons, a clear blue piece at the target of the best move, and words in the panel.
+
+![Full thinking display after 10 moves: a wide blue ribbon goes from the black queen on a10 to a blue ghost queen on a1](Sjeng-Decachess-Thinking-Full.jpg)
+
+Subtle: only the ribbons, and weaker.
+
+![Subtle thinking display in the same position: weaker blue ribbons, no ghost piece and no words](Sjeng-Decachess-Thinking-Subtle.jpg)
 
 ## Rules on big boards
 
@@ -25,6 +35,8 @@ The rules are those of normal chess, with these changes:
   pieces and pawns fill the sides by default.
 - **First pawn move:** up to 2 squares on boards with 8 to 11 ranks. Taller boards permit more.
 - **Draw by move count:** 50 moves on boards up to 10x10. Larger boards permit more.
+
+![A game on a 10x18 board: White is in check from the black queen](Sjeng-Decachess-Longboard-222754.jpg)
 
 ## Build and run
 
@@ -52,7 +64,7 @@ Click a piece, then its target. Or drag the piece. Drag from any other place to 
 | Right | Redo. On the last move, change sides with the computer. |
 | Space | The computer moves now |
 | N | New game |
-| T | Thinking display: off, subtle, full |
+| T | Thinking display: off (default), subtle, full |
 | C | Classic view |
 | F | Flip the board: the view of the other player |
 | H | Hide or show the panel |

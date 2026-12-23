@@ -20,11 +20,11 @@ const ROOM: f32 = 0.55;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Show {
+    #[default]
     Off,
     /// Only the ribbons, and weaker.
     Subtle,
     /// Also the ghost, and words in the panel.
-    #[default]
     Full,
 }
 
