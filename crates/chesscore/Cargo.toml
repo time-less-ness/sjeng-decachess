@@ -1,0 +1,6 @@
+[package]
+name = "chesscore"
+description = "Chess rules and engine for boards of any size. No Godot."
+version.workspace = true
+edition.workspace = true
+license.workspace = true

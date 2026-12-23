@@ -1,0 +1,13 @@
+[package]
+name = "chessview"
+description = "The Godot extension: board, pieces, camera, UI. Node ChessGame."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+chesscore = { path = "../chesscore" }
+godot = { version = "0.5", features = ["api-4-7"] }
