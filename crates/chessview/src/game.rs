@@ -4,11 +4,11 @@ use chesscore::{Color as Side, Level, Move, Position, Sq};
 use godot::classes::camera_3d::ProjectionType;
 use godot::classes::environment::BgMode;
 use godot::classes::{
-    Camera3D, DisplayServer, Environment, Input, InputEvent, InputEventKey,
+    Camera3D, ConfigFile, DisplayServer, Environment, Input, InputEvent, InputEventKey,
     InputEventMagnifyGesture, InputEventMouseButton, InputEventMouseMotion, InputEventPanGesture,
     Os, ProjectSettings, WorldEnvironment,
 };
-use godot::global::{Key, MouseButton, MouseButtonMask};
+use godot::global::{Error, Key, MouseButton, MouseButtonMask};
 use godot::prelude::*;
 
 use crate::args::Args;
@@ -27,28 +27,47 @@ use piecemaker::sets::{self, Place, MANIFEST};
 
 /// In the title bar. Also in project.godot.
 const NAME: &str = "Sjeng Decachess";
+/// What the game remembers for the next start.
+const SETTINGS: &str = "user://settings.cfg";
 const WHEEL_ZOOM: f32 = 1.1;
 /// The pieces float this far above the board. The gap to the reflection is two times this, so
 /// the board looks like glass. The board also does not hide the lines at their feet.
-const LIFT: f32 = 0.0225;
+const LIFT: f32 = 0.008;
 /// On large boards they float higher: this part of the distance to the eye. If not, the lines
 /// around them get too thin.
-const LIFT_FAR: f32 = 0.0013;
+const LIFT_FAR: f32 = 0.0002;
 /// A mouse move of less than this many pixels is a click.
 const CLICK: f32 = 6.0;
 /// The computer shows its move after this many seconds or later.
 const PAUSE: f32 = 0.45;
+
+/// The hand moves a piece at this part of the height of the eye, or lower.
+const HAND_LEVEL: f32 = 0.5;
+
+/// Where the hand took a piece.
+#[derive(Clone, Copy, Debug, Default)]
+struct Grab {
+    /// From the foot of the piece, along the board.
+    from_foot: Vector3,
+    /// The hand moves at this height above the board.
+    level: f32,
+    /// From the pointer to the point at that height. Not zero only if the eye is low.
+    pixels: Vector2,
+}
 
 /// The left button is down.
 #[derive(Clone, Copy, Debug)]
 struct Press {
     /// The own piece that was under the pointer.
     piece: Option<Sq>,
+    grab: Grab,
     /// It was chosen before this press.
     again: bool,
     /// How far the mouse went.
     way: Vector2,
     moved: bool,
+    /// Esc: the mouse does nothing more until the button is up.
+    over: bool,
 }
 
 /// The main node.
@@ -279,18 +298,60 @@ impl ChessGame {
                 folders[0].display()
             ));
         }
-        let name = self.args.pieces.as_deref().unwrap_or("Round");
-        self.set_now = match self.sets.iter().position(|s| s.name == name) {
-            Some(i) => i,
-            None if self.args.pieces.is_none() => 0,
-            None => {
+        let find = |name: &str| self.sets.iter().position(|s| s.name == name);
+        if let Some(name) = self.args.pieces.as_deref() {
+            self.set_now = find(name).ok_or_else(|| {
                 let names: Vec<_> = self.sets.iter().map(|s| s.name.as_str()).collect();
-                let names = names.join(", ");
-                return Err(format!("no piece set {name}. There are: {names}"));
+                format!("no piece set {name}. There are: {}", names.join(", "))
+            })?;
+        } else {
+            let usual = find("Round").unwrap_or(0);
+            let last = self.last_set().and_then(|name| find(&name));
+            self.set_now = usual;
+            // The files of the last set can have an error now. Then the game must still start.
+            if let Some(last) = last.filter(|last| *last != usual) {
+                match self.load_set(last) {
+                    Ok(set) => {
+                        self.set = Some(set);
+                        self.set_now = last;
+                        return Ok(());
+                    }
+                    Err(e) => godot_warn!("{e}"),
+                }
             }
-        };
+        }
         self.set = Some(self.load_set(self.set_now)?);
+        self.keep_set();
         Ok(())
+    }
+
+    /// Pictures and the self-test do not use or change the settings of the player.
+    fn has_settings(&self) -> bool {
+        self.args.shot.is_none() && !self.args.self_test
+    }
+
+    /// The name of the piece set of the last game.
+    fn last_set(&self) -> Option<String> {
+        let mut file = ConfigFile::new_gd();
+        if !self.has_settings() || file.load(SETTINGS) != Error::OK {
+            return None;
+        }
+        file.get_value("pieces", "set").try_to::<String>().ok()
+    }
+
+    /// The next game starts with the piece set in use now.
+    fn keep_set(&self) {
+        if !self.has_settings() {
+            return;
+        }
+        let mut file = ConfigFile::new_gd();
+        // On the first start there is no file.
+        let _ = file.load(SETTINGS);
+        let name = &self.sets[self.set_now].name;
+        file.set_value("pieces", "set", &name.to_variant());
+        if file.save(SETTINGS) != Error::OK {
+            godot_warn!("cannot write {SETTINGS}");
+        }
     }
 
     fn load_set(&self, number: usize) -> Result<PieceSet, String> {
@@ -316,6 +377,7 @@ impl ChessGame {
         }
         self.set = Some(set);
         self.set_now = number;
+        self.keep_set();
         self.use_colors();
     }
 
@@ -376,11 +438,13 @@ impl ChessGame {
         self.show_position(false);
     }
 
-    /// Nothing is chosen, and nothing is in the hand.
+    /// Nothing is chosen, and nothing is in the hand. A piece in the hand goes back to its square.
     fn let_go(&mut self) {
+        self.drop_piece(None);
+        if let Some((from, _)) = self.promotion.take() {
+            self.put_back(from);
+        }
         self.chosen = None;
-        self.promotion = None;
-        self.press = None;
     }
 
     fn show_position(&mut self, moving: bool) {
@@ -451,7 +515,6 @@ impl ChessGame {
                     Command::Undo => play.undo(),
                     _ => play.forward(),
                 };
-                self.drop_piece(None);
                 self.let_go();
                 if done {
                     self.words = None;
@@ -495,10 +558,15 @@ impl ChessGame {
             }
             Command::Cancel => {
                 ui.close();
-                if let Some((from, _)) = self.promotion {
-                    self.put_back(from);
-                }
+                let press = self.press;
                 self.let_go();
+                // The button is still down, but it must not turn the view now.
+                self.press = press.filter(|p| p.piece.is_some()).map(|p| Press {
+                    piece: None,
+                    moved: true,
+                    over: true,
+                    ..p
+                });
             }
         }
     }
@@ -579,14 +647,46 @@ impl ChessGame {
     }
 
     fn square_under(&self, pixel: Vector2) -> Option<Sq> {
+        self.square_of(self.level_at(pixel, 0.0)?)
+    }
+
+    fn square_of(&self, place: Vector3) -> Option<Sq> {
         let position = self.play.as_ref()?.position();
-        let (file, rank) = square_at(position.size(), self.level_at(pixel, 0.0)?)?;
+        let (file, rank) = square_at(position.size(), place)?;
         Some(position.geometry().sq(file, rank))
     }
 
     fn piece_under(&self, pixel: Vector2) -> Option<Sq> {
         let (eye, way) = self.ray(pixel)?;
-        self.figures.as_ref()?.pick(eye, way)
+        Some(self.figures.as_ref()?.pick(eye, way)?.0)
+    }
+
+    /// The hand takes a piece at this pixel.
+    fn grab(&self, sq: Sq, pixel: Vector2) -> Option<Grab> {
+        let (eye, way) = self.ray(pixel)?;
+        let figures = self.figures.as_ref()?;
+        let hit = figures.pick(eye, way).filter(|hit| hit.0 == sq);
+        // Or the pointer is on the square, beside the piece.
+        let mut at = hit.map(|hit| hit.1).or_else(|| self.level_at(pixel, 0.0))?;
+        let mut pixels = Vector2::ZERO;
+        // A low eye sees a high level from the side, or from below. So go down from the point.
+        let highest = eye.y * HAND_LEVEL;
+        if at.y > highest {
+            at.y = highest;
+            pixels = self.camera.as_ref()?.unproject_position(at) - pixel;
+        }
+        let foot = figures.foot(sq)?;
+        Some(Grab {
+            from_foot: Vector3::new(at.x - foot.x, 0.0, at.z - foot.z),
+            level: at.y,
+            pixels,
+        })
+    }
+
+    /// The place on the board for the foot of a piece in the hand. The hand moves at the height
+    /// where it took the piece, so the piece does not jump to the board far behind the pointer.
+    fn below(&self, grab: Grab, pixel: Vector2) -> Option<Vector3> {
+        Some(self.level_at(pixel + grab.pixels, grab.level)? - grab.from_foot)
     }
 
     /// What a click at this pixel means: the piece that is seen there, if it can be taken in
@@ -616,11 +716,14 @@ impl ChessGame {
             (MouseButton::LEFT, true) => {
                 let mine = |sq: &Sq| self.play.as_ref().is_some_and(|p| p.is_mine(*sq));
                 let piece = self.aim(at).filter(mine).filter(|_| !keys);
+                let grab = piece.and_then(|sq| self.grab(sq, at));
                 self.press = Some(Press {
                     piece,
+                    grab: grab.unwrap_or_default(),
                     again: piece.is_some() && piece == self.chosen,
                     way: Vector2::ZERO,
                     moved: keys,
+                    over: false,
                 });
                 if piece.is_some() {
                     self.chosen = piece;
@@ -634,8 +737,9 @@ impl ChessGame {
     fn release(&mut self, at: Vector2) {
         let Some(press) = self.press else { return };
         if press.moved {
-            // The hand is over the board, so look at the board and not at a piece before it.
-            let to = press.piece.and_then(|_| self.square_under(at));
+            // The square below the piece, not the one behind the pointer.
+            let place = press.piece.and_then(|_| self.below(press.grab, at));
+            let to = place.and_then(|place| self.square_of(place));
             self.drop_piece(to);
             return;
         }
@@ -678,14 +782,18 @@ impl ChessGame {
         let held = |b: MouseButtonMask| e.get_button_mask().ord() & b.ord() != 0;
         let right = held(MouseButtonMask::RIGHT);
         if let Some(press) = &mut self.press {
+            if press.over {
+                return;
+            }
             press.way += e.get_relative();
             press.moved |= press.way.length() > CLICK;
             if !press.moved {
                 return;
             }
             if let Some(sq) = press.piece {
+                let grab = press.grab;
                 if let (Some(over), Some(figures)) =
-                    (self.level_at(self.pointer, 0.0), &mut self.figures)
+                    (self.below(grab, self.pointer), &mut self.figures)
                 {
                     figures.hold(sq, over);
                 }
@@ -702,7 +810,7 @@ impl ChessGame {
     }
 
     /// Moves the camera.
-    fn act(&mut self, act: Act, at: Vector2) {
+    pub fn act(&mut self, act: Act, at: Vector2) {
         let window = self.window_size();
         let Some(orbit) = &mut self.orbit else { return };
         match act {
@@ -748,7 +856,7 @@ impl ChessGame {
             // In the hand: the square where the piece would go. Else a piece that can move.
             let hover = match self.press {
                 Some(p) if p.moved => p.piece.and_then(|from| {
-                    let to = self.square_under(self.pointer)?;
+                    let to = self.square_of(self.below(p.grab, self.pointer)?)?;
                     play.moves_from(from).any(|m| m.to == to).then_some(to)
                 }),
                 _ => self.aim(self.pointer),

@@ -334,7 +334,9 @@ impl Body {
             }
         } else if self.veils.is_empty() {
             // Without it, one sees the back of the piece through its front.
-            let paint = paint("veil", &[]);
+            let mut paint = paint("veil", &[]);
+            // Before the piece, or the dark back faces of its line cover its front.
+            paint.set_render_priority(-1);
             for node in &mut self.nodes {
                 let mut veil = MeshInstance3D::new_alloc();
                 veil.set_mesh(&self.model.shape.mesh);

@@ -7,12 +7,16 @@ use godot::prelude::*;
 
 use crate::board::square_centre;
 use crate::game::ChessGame;
+use crate::hand::Act;
 use crate::play::{Config, Player};
 use crate::thoughts::Show;
 use crate::ui::Command;
 
 /// All must be done after this many seconds.
 const LIMIT: f32 = 45.0;
+/// About half of the height of a knight.
+const HIGH: f32 = 0.5;
+const ESC: char = '\u{1b}';
 
 #[derive(Default)]
 pub struct SelfTest {
@@ -293,6 +297,128 @@ impl SelfTest {
             58 => check(looks(game) == (1, 0, 1), "redo does not show the capture"),
             // After some seconds the taker is normal again.
             59 => Ok(looks(game) == (0, 0, 1)),
+            // Esc in a drag, over a legal target: the piece goes back, and the view does not turn.
+            60 => {
+                self.yaw = game.orbit.as_ref().unwrap().eye().x;
+                self.drag(game, (4, 8), (4, 6))?;
+                // After the third of the five moves, over another square.
+                self.mouse.insert(3, Mouse::Key(ESC));
+                Ok(true)
+            }
+            61 => Ok(calm(game, 5)),
+            62 => {
+                check(offset(game, 4, 8).length() < 0.01, "Esc left the piece")?;
+                let x = game.orbit.as_ref().unwrap().eye().x;
+                check((x - self.yaw).abs() < 0.01, "the view turned after Esc")?;
+                // Down again, a little beside the centre of its own square.
+                let from = pixel(game, 4, 8)?;
+                let by = (pixel(game, 5, 8)? - from) * 0.12;
+                self.mouse = vec![
+                    Mouse::Button(from + by, false),
+                    Mouse::Move(from + by, by),
+                    Mouse::Move(from + by * 3.0, by * 3.0),
+                    Mouse::Button(from, true),
+                ];
+                Ok(true)
+            }
+            63 => Ok(calm(game, 5)),
+            64 => {
+                let off = offset(game, 4, 8).length();
+                check(
+                    (0.05..0.2).contains(&off),
+                    "the piece is not where it was put",
+                )
+            }
+            // Take a knight high above its foot. The board behind the pointer is farther away.
+            65 => {
+                let from = pixel_above(game, 7, 9, HIGH)?;
+                let by = Vector2::new(8.0, 0.0);
+                self.mouse = vec![Mouse::Move(from + by, by), Mouse::Button(from, true)];
+                Ok(true)
+            }
+            66 => {
+                check(
+                    game.chosen == Some(sq(game, 7, 9)),
+                    "the knight is not chosen",
+                )?;
+                let off = offset(game, 7, 9);
+                let way = Vector2::new(off.x, off.z).length();
+                check(way < 0.2, &format!("the knight jumped by {way}"))?;
+                // The button is still down. It goes to the square below the knight.
+                let to = pixel_above(game, 6, 7, HIGH)?;
+                let by = to - pixel_above(game, 7, 9, HIGH)?;
+                self.mouse = vec![Mouse::Button(to, false), Mouse::Move(to, by)];
+                Ok(true)
+            }
+            67 => Ok(calm(game, 6)),
+            68 => {
+                let position = game.play.as_ref().unwrap().position();
+                let there = position.at(sq(game, 6, 7)).map(|p| p.kind);
+                check(
+                    there == Some(Kind::Knight),
+                    "the knight is on another square",
+                )
+            }
+            // The same with the eye low, and then low and near.
+            69 | 74 => {
+                let near = self.step == 74;
+                let (file, rank) = if near { (7, 0) } else { (2, 0) };
+                if near {
+                    let at = pixel(game, file, rank)?;
+                    game.act(Act::Zoom(4.0), at);
+                } else {
+                    game.act(Act::Turn(Vector2::new(0.0, -1000.0)), Vector2::ZERO);
+                }
+                self.wait = 60;
+                Ok(true)
+            }
+            70 | 75 => {
+                let near = self.step == 75;
+                let eye = game.orbit.as_ref().unwrap().eye().y;
+                check(
+                    eye < if near { 1.0 } else { 4.0 },
+                    &format!("the eye is at {eye}"),
+                )?;
+                let from = pixel_above(game, if near { 7 } else { 2 }, 0, HIGH)?;
+                let by = Vector2::new(8.0, 0.0);
+                self.mouse = vec![Mouse::Move(from + by, by), Mouse::Button(from, true)];
+                Ok(true)
+            }
+            71 | 76 => {
+                let (file, to) = if self.step == 76 { (7, 6) } else { (2, 3) };
+                check(
+                    game.chosen == Some(sq(game, file, 0)),
+                    "the knight is not chosen",
+                )?;
+                let off = offset(game, file, 0);
+                let way = Vector2::new(off.x, off.z).length();
+                check(way < 0.2, &format!("the knight jumped by {way}"))?;
+                let to = pixel_above(game, to, 2, HIGH)?;
+                let by = to - pixel_above(game, file, 0, HIGH)?;
+                self.mouse = vec![Mouse::Button(to, false), Mouse::Move(to, by)];
+                Ok(true)
+            }
+            72 => Ok(calm(game, 7)),
+            73 => {
+                let mut position = game.play.as_ref().unwrap().position().clone();
+                let there = position.at(sq(game, 3, 2)).map(|p| p.kind);
+                check(
+                    there == Some(Kind::Knight),
+                    "low: the knight is on another square",
+                )?;
+                let mv = position.parse_move("i9i8").ok_or("i9i8")?;
+                game.make(mv);
+                Ok(true)
+            }
+            77 => Ok(calm(game, 9)),
+            78 => {
+                let position = game.play.as_ref().unwrap().position();
+                let there = position.at(sq(game, 6, 2)).map(|p| p.kind);
+                check(
+                    there == Some(Kind::Knight),
+                    "near: the knight is on another square",
+                )
+            }
             _ => {
                 self.end(game, Ok(()));
                 Ok(false)
@@ -340,6 +466,14 @@ fn looks(game: &ChessGame) -> (usize, usize, usize) {
     game.figures.as_ref().unwrap().count()
 }
 
+/// How far a piece stands from the centre of its square.
+fn offset(game: &ChessGame, file: u8, rank: u8) -> Vector3 {
+    let position = game.play.as_ref().unwrap().position();
+    let figures = game.figures.as_ref().unwrap();
+    let offset = figures.offset(position, sq(game, file, rank));
+    offset.expect("a piece is there")
+}
+
 fn sq(game: &ChessGame, file: u8, rank: u8) -> Sq {
     game.play
         .as_ref()
@@ -351,8 +485,13 @@ fn sq(game: &ChessGame, file: u8, rank: u8) -> Sq {
 
 /// A little above the middle of the square: on the foot of a piece.
 fn pixel(game: &ChessGame, file: u8, rank: u8) -> Result<Vector2, String> {
+    pixel_above(game, file, rank, 0.0)
+}
+
+/// So far above the middle of the square.
+fn pixel_above(game: &ChessGame, file: u8, rank: u8, high: f32) -> Result<Vector2, String> {
     let size = game.play.as_ref().unwrap().position().size();
-    let at = square_centre(size, file, rank);
+    let at = square_centre(size, file, rank) + Vector3::UP * high;
     let pixel = game.camera.as_ref().unwrap().unproject_position(at);
     let window = game.window_size();
     let seen = pixel.x > 0.0 && pixel.y > 0.0 && pixel.x < window.x && pixel.y < window.y;
@@ -372,7 +511,9 @@ fn push(game: &mut ChessGame, mouse: Mouse) {
         Mouse::Key(c) => {
             let mut e = InputEventKey::new_gd();
             e.set_unicode(c as u32);
-            if c.is_ascii_alphabetic() {
+            if c == ESC {
+                e.set_keycode(Key::ESCAPE);
+            } else if c.is_ascii_alphabetic() {
                 e.set_keycode(Key::from_ord(c.to_ascii_uppercase() as i32));
             }
             e.set_pressed(true);

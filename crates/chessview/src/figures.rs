@@ -15,11 +15,13 @@ use piecemaker::sets::Look;
 
 /// A piece in the hand is this far above the board.
 const HAND: f32 = 0.35;
+/// A piece can stand this far from the centre of its square, and still be inside it.
+const SLACK: f32 = 0.15;
 /// Nearly nothing. A scale of 0 is an error in Godot.
 const GONE: f32 = 0.001;
 /// Seconds with the capturing look. Then it goes slowly back to normal.
 const STAY: f32 = 5.0;
-const FADE: f32 = 2.5;
+const FADE: f32 = 3.5;
 
 type Node = Gd<Node3D>;
 
@@ -65,8 +67,8 @@ pub struct Figures {
 }
 
 /// How strong the normal and the capturing look are, so many seconds after the capture.
-/// First the normal look comes, and then the other one goes. So one of them is always solid,
-/// and the board does not shine through.
+/// First the normal look comes, and then the other one goes, equally fast. So one of them is
+/// always solid, and the board does not shine through.
 fn blend(age: f32) -> (f32, f32) {
     let t = (age - STAY) / FADE;
     let soft = |from: f32, to: f32| {
@@ -76,8 +78,18 @@ fn blend(age: f32) -> (f32, f32) {
     if age < 0.0 {
         (1.0, 0.0)
     } else {
-        (soft(0.0, 0.3), 1.0 - soft(0.3, 1.0))
+        (soft(0.0, 0.5), 1.0 - soft(0.5, 1.0))
     }
+}
+
+/// How far from the centre of its square a piece stands, when the hand lets go of it this far
+/// from the centre.
+fn nudge(way: Vector3) -> Vector3 {
+    if way.x.abs() > 0.5 || way.z.abs() > 0.5 {
+        return Vector3::ZERO;
+    }
+    let near = |v: f32| v.clamp(-SLACK, SLACK);
+    Vector3::new(near(way.x), 0.0, near(way.z))
 }
 
 impl Figure {
@@ -360,11 +372,12 @@ impl Figures {
         }
     }
 
-    /// The piece goes from the hand back to its square.
+    /// The piece goes from the hand back to its square. If it is over that square, it goes down
+    /// where it is. Else it goes to the centre.
     pub fn put_back(&mut self, pos: &Position, sq: Sq) {
-        let to = self.place(pos, sq);
         if let Some(figure) = self.nodes.get(&sq) {
             let node = figure.node.clone();
+            let to = self.place(pos, sq) + nudge(node.get_position() - self.place(pos, sq));
             self.add(Motion {
                 from: node.get_position(),
                 node,
@@ -378,13 +391,24 @@ impl Figures {
         }
     }
 
-    /// The first piece on a ray from the eye.
-    pub fn pick(&self, eye: Vector3, way: Vector3) -> Option<Sq> {
+    /// Where the piece of this square is, from the centre of the square.
+    pub fn offset(&self, pos: &Position, sq: Sq) -> Option<Vector3> {
+        Some(self.foot(sq)? - self.place(pos, sq))
+    }
+
+    /// Where the foot of the piece of this square is now.
+    pub fn foot(&self, sq: Sq) -> Option<Vector3> {
+        Some(self.nodes.get(&sq)?.node.get_position())
+    }
+
+    /// The first piece on a ray from the eye, and the point where the ray hits it.
+    /// The length of `way` is 1.
+    pub fn pick(&self, eye: Vector3, way: Vector3) -> Option<(Sq, Vector3)> {
         self.nodes
             .iter()
             .filter_map(|(sq, figure)| Some((*sq, figure.hit(eye, way)?)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(sq, _)| sq)
+            .map(|(sq, far)| (sq, eye + way * far))
     }
 }
 
@@ -393,11 +417,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_piece_stays_in_its_square() {
+        let at = |x, z| nudge(Vector3::new(x, HAND, z));
+        assert_eq!(at(0.1, -0.05), Vector3::new(0.1, 0.0, -0.05));
+        assert_eq!(at(0.4, -0.4), Vector3::new(SLACK, 0.0, -SLACK));
+        assert_eq!(at(0.6, 0.0), Vector3::ZERO);
+        assert_eq!(at(0.1, -3.0), Vector3::ZERO);
+    }
+
+    #[test]
     fn capturing_look_stays_and_then_fades() {
         assert_eq!(blend(-0.1), (1.0, 0.0));
         assert_eq!(blend(0.0), (0.0, 1.0));
         assert_eq!(blend(STAY), (0.0, 1.0));
-        let (normal, capturing) = blend(STAY + FADE * 0.65);
+        let (normal, capturing) = blend(STAY + FADE * 0.75);
         assert!(normal == 1.0 && (0.3..0.7).contains(&capturing));
         assert_eq!(blend(STAY + FADE), (1.0, 0.0));
         let mut before = 1.0;
@@ -406,6 +439,10 @@ mod tests {
             // One of them is always solid.
             assert!(normal == 1.0 || capturing == 1.0);
             assert!(capturing <= before);
+            // One goes as fast as the other one came.
+            let (_, later) = blend(STAY + FADE * (0.5 + i as f32 / 200.0));
+            let (earlier, _) = blend(STAY + FADE * i as f32 / 200.0);
+            assert!((earlier + later - 1.0).abs() < 1e-3);
             before = capturing;
         }
     }

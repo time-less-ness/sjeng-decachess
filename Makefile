@@ -18,12 +18,12 @@ $(EXT_LIST): | build
 # The piece sets Round and Sharp, and the ZIP file with them for people who do not have make.
 # Only make writes in these two folders: put your own sets in other folders beside them.
 # One run makes both sets. Sharp is the last one, so its file tells that both are there.
-SETS := PieceAssets/Sharp/pieces.json
+MADE_SETS := PieceAssets/Sharp/pieces.json
 
-$(SETS): $(wildcard crates/piecemaker/src/*.rs) crates/piecemaker/Cargo.toml
+$(MADE_SETS): $(wildcard crates/piecemaker/src/*.rs) crates/piecemaker/Cargo.toml
 	cargo run --release -q -p piecemaker -- PieceAssets
 
-ChessPieces.zip: $(SETS)
+ChessPieces.zip: $(MADE_SETS)
 	rm -f $@
 	cd PieceAssets && zip -qr ../$@ Round Sharp
 
@@ -35,10 +35,13 @@ set:
 	@[ -n "$(DIR)" ] || { echo 'usage: make set DIR="PieceAssets/My Set"'; exit 2; }
 	cargo run --release -q -p piecemaker -- --complete "$(DIR)"
 
-run: build $(EXT_LIST) $(SETS)
-	$(GODOT) --path godot -- --size=$(SIZE)
+# SETS: start with this piece set. If it is empty: the set of the last game.
+#   make run SETS=People
+SETS ?=
+run: build $(EXT_LIST) $(MADE_SETS)
+	$(GODOT) --path godot -- --size=$(SIZE) $(if $(SETS),"--pieces=$(SETS)")
 
-edit: build $(EXT_LIST) $(SETS)
+edit: build $(EXT_LIST) $(MADE_SETS)
 	$(GODOT) --path godot --editor
 
 test:
@@ -65,19 +68,19 @@ match:
 # A picture of the board to SHOT. ARGS: --top, --turn=X,Y (mouse move in pixels), --zoom=2,
 # --moves=e2e4,e9e7, --after=3 (seconds after the last move), --pieces=Round, --choose=d1, --ask=new, --bare. All are in args.rs.
 SHOT ?= out/shot.png
-shot: build $(EXT_LIST) $(SETS)
+shot: build $(EXT_LIST) $(MADE_SETS)
 	@mkdir -p $(dir $(SHOT))
 	$(GODOT) --path godot --position 20000,20000 -- --size=$(SIZE) --shot=$(abspath $(SHOT)) $(ARGS)
 
 # The old program's start picture and ours, side by side. Needs ImageMagick.
-compare: build $(EXT_LIST) $(SETS)
+compare: build $(EXT_LIST) $(MADE_SETS)
 	@mkdir -p out
 	$(GODOT) --path godot --position 20000,20000 --resolution 1406x1256 -- --old --shot=$(abspath out/new.png)
 	magick dev/old-start.png \( out/new.png -crop 1225x1021+181+235 +repage \) +append out/compare.png
 	@echo out/compare.png
 
 # A robot mouse plays a little in the game, with no window.
-smoke: build $(EXT_LIST) $(SETS)
+smoke: build $(EXT_LIST) $(MADE_SETS)
 	@$(GODOT) --headless --path godot -- --size=10x10 --self-test 2>&1 | tee target/smoke.log
 	@grep -q 'self-test: ok' target/smoke.log && ! grep -q 'ERROR\|panic' target/smoke.log
 

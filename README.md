@@ -60,6 +60,7 @@ You need:
 ```bash
 make run               # 10x10
 make run SIZE=12x10    # files x ranks
+make run SETS=People   # start with this piece set
 make check             # tests, and a robot mouse that plays in the game
 ```
 
@@ -71,6 +72,8 @@ If `make` does not find Godot, give the path: `make run GODOT=/path/to/godot`.
 ## Controls
 
 Click a piece, then its target. Or drag the piece. Drag from any other place to turn the view.
+If you let go of a piece in its own square, it stays where you put it in that square. If you press
+Esc in a drag over another square, or the move is not legal, the piece goes back.
 
 | Key | Action |
 |---|---|
@@ -103,6 +106,7 @@ look far, so they show fewer moves.
 
 Each folder in `PieceAssets` that has a file `pieces.json` is a piece set. The name of the folder is
 the name of the set. Select a set in the panel, or press P. The game looks for sets when it starts.
+It starts with the set of the last game. For another one, type `make run SETS="My Set"`.
 
 ```
 PieceAssets/
