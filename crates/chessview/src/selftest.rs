@@ -1,7 +1,7 @@
 //! `--self-test`: a robot mouse plays in the real window, and checks the game after each step.
 
 use chesscore::{Kind, Level, Sq};
-use godot::classes::{InputEventKey, InputEventMouseButton, InputEventMouseMotion};
+use godot::classes::{InputEventKey, InputEventMouseButton, InputEventMouseMotion, OptionButton};
 use godot::global::{Key, MouseButton, MouseButtonMask};
 use godot::prelude::*;
 
@@ -216,6 +216,39 @@ impl SelfTest {
                 let t = game.thoughts.as_ref().unwrap();
                 check(t.count() == (0, 0), "thoughts, but they are off")?;
                 Ok(calm(game, 7))
+            }
+            // Another width selects its usual setup, but keeps a special one.
+            47 => {
+                send(game, Command::AskNew);
+                Ok(true)
+            }
+            48 => {
+                let lists = game.ui.as_ref().unwrap().lists();
+                let [files, _, sides, ..] = &lists[..] else {
+                    return Err("no lists for a new game".into());
+                };
+                let pick = |list: &Gd<OptionButton>, item: &str| {
+                    let mut list = list.clone();
+                    let mut all = 0..list.get_item_count();
+                    let i = all
+                        .find(|&i| list.get_item_text(i).to_string() == item)
+                        .ok_or(format!("no {item}"))?;
+                    list.select(i);
+                    list.signals().item_selected().emit(i as i64);
+                    Ok::<(), String>(())
+                };
+                let see = |chosen: &str| {
+                    let now = sides.get_text().to_string();
+                    check(now == chosen, &format!("setup: {now}, not {chosen}"))
+                };
+                see("Empty")?;
+                pick(files, "14")?;
+                see("Normal pieces")?;
+                pick(sides, "Queens")?;
+                pick(files, "16")?;
+                see("Queens")?;
+                send(game, Command::Cancel);
+                Ok(true)
             }
             _ => {
                 self.end(game, Ok(()));

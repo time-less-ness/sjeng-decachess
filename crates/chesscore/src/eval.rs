@@ -377,9 +377,11 @@ mod tests {
         for files in (8..=26).step_by(2) {
             for ranks in 8..=26 {
                 let size = crate::BoardSize::new(files, ranks).unwrap();
-                let pos = Position::new(size);
-                let eval = Eval::new(pos.geometry(), EvalParams::default());
-                assert_eq!(eval.score(&pos), 0, "{size}");
+                for setup in crate::Setup::ALL {
+                    let pos = Position::with(size, setup, crate::Rules::for_size(size));
+                    let eval = Eval::new(pos.geometry(), EvalParams::default());
+                    assert_eq!(eval.score(&pos), 0, "{size} {setup:?}");
+                }
             }
         }
     }

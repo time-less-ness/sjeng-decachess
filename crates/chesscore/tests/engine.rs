@@ -64,7 +64,7 @@ fn stalemate_is_a_draw() {
 fn lines_are_legal_on_all_sizes() {
     for size in ["8x8", "10x10", "12x10", "14x18", "26x26", "8x26", "26x8"] {
         let size: BoardSize = size.parse().unwrap();
-        for setup in [Setup::Centred, Setup::Full] {
+        for setup in Setup::ALL {
             let mut pos = Position::with(size, setup, Rules::for_size(size));
             let before = pos.fen();
             let limits = Limits {
@@ -73,7 +73,7 @@ fn lines_are_legal_on_all_sizes() {
             };
             let (mv, t) = search(&pos, limits);
             assert_eq!(t.line[0], mv);
-            assert!(t.depth >= 2, "{size}");
+            assert!(t.depth >= 2, "{size} {setup:?}");
             for &mv in &t.line {
                 assert!(pos.legal_moves().contains(&mv), "{size}");
                 pos.make(mv);
@@ -159,12 +159,21 @@ fn levels_stay_in_range() {
 
 #[test]
 fn stops_on_time() {
-    let pos = Position::new("26x26".parse().unwrap());
-    let limits = Limits {
-        time: Duration::from_millis(200),
-        ..Limits::default()
-    };
-    let start = Instant::now();
-    search(&pos, limits);
-    assert!(start.elapsed() < Duration::from_millis(700));
+    for size in ["12x10", "26x26"] {
+        let size: BoardSize = size.parse().unwrap();
+        for setup in Setup::ALL {
+            let pos = Position::with(size, setup, Rules::for_size(size));
+            let limits = Limits {
+                time: Duration::from_millis(200),
+                ..Limits::default()
+            };
+            let start = Instant::now();
+            search(&pos, limits);
+            let time = start.elapsed();
+            assert!(
+                time < Duration::from_millis(700),
+                "{size} {setup:?}: {time:?}"
+            );
+        }
+    }
 }

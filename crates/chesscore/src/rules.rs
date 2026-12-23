@@ -20,19 +20,27 @@ impl Rules {
     }
 }
 
-/// How the pieces stand at the start. The 8 usual pieces are always in the centre.
+/// How the pieces stand at the start. The 8 usual pieces and their pawns are always in
+/// the centre. The setup tells what stands on the files at the sides, always behind pawns:
+/// with queens in front, the game starts with a long and dull exchange.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setup {
-    /// The files at the sides are empty.
+    /// Nothing.
     Centred,
-    /// More pieces and pawns fill the sides.
-    Full,
+    /// Bishops and rooks.
+    Normal,
+    /// Queens and rooks.
+    Powerful,
+    /// Only queens.
+    Queens,
 }
 
 impl Setup {
+    pub const ALL: [Self; 4] = [Self::Normal, Self::Powerful, Self::Queens, Self::Centred];
+
     pub fn for_size(size: BoardSize) -> Self {
         if size.files() >= 12 {
-            Self::Full
+            Self::Normal
         } else {
             Self::Centred
         }
@@ -48,13 +56,13 @@ impl Setup {
         if corner >= side {
             return Some(CENTRE[(file - side) as usize]);
         }
-        match (self, corner % 3) {
-            (Self::Centred, _) => None,
-            // Not next to the rook of the centre.
-            (Self::Full, 0) if corner + 1 == side => Some(Knight),
-            (Self::Full, 0) => Some(Rook),
-            (Self::Full, 1) => Some(Knight),
-            (Self::Full, _) => Some(Bishop),
+        // In turn, from the centre out. No rook is next to the rook of the centre.
+        let near = (side - corner) % 2 == 1;
+        match self {
+            Self::Centred => None,
+            Self::Normal => Some(if near { Bishop } else { Rook }),
+            Self::Powerful => Some(if near { Queen } else { Rook }),
+            Self::Queens => Some(Queen),
         }
     }
 }

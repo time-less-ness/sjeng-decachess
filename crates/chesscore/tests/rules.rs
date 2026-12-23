@@ -20,15 +20,38 @@ fn setups() {
     let row = |size: &str, setup| {
         let size: BoardSize = size.parse().unwrap();
         let pos = Position::with(size, setup, Rules::for_size(size));
-        pos.fen().split('/').next().unwrap().to_string()
+        pos.fen().split('/').take(2).collect::<Vec<_>>().join("/")
     };
     // As in the old program.
-    assert_eq!(row("10x10", Setup::Centred), "1rnbqkbnr1");
-    assert_eq!(row("8x8", Setup::Full), "rnbqkbnr");
-    assert_eq!(row("12x10", Setup::Full), "rnrnbqkbnrnr");
-    assert_eq!(row("14x18", Setup::Full), "rnbrnbqkbnrbnr");
-    assert_eq!(row("14x18", Setup::Centred), "3rnbqkbnr3");
+    assert_eq!(row("10x10", Setup::Centred), "1rnbqkbnr1/1pppppppp1");
+    assert_eq!(row("8x8", Setup::Queens), "rnbqkbnr/pppppppp");
+    assert_eq!(row("10x10", Setup::Normal), "brnbqkbnrb/pppppppppp");
+    assert_eq!(row("12x10", Setup::Normal), "rbrnbqkbnrbr/pppppppppppp");
+    assert_eq!(row("14x18", Setup::Normal), "brbrnbqkbnrbrb/pppppppppppppp");
+    assert_eq!(row("12x10", Setup::Powerful), "rqrnbqkbnrqr/pppppppppppp");
+    assert_eq!(row("12x10", Setup::Queens), "qqrnbqkbnrqq/pppppppppppp");
+    assert_eq!(row("14x18", Setup::Centred), "3rnbqkbnr3/3pppppppp3");
     assert!(start("12x10").fen().contains("/pppppppppppp/12/"));
+}
+
+/// With other pieces before the back rank, White had a mate in one move on wide, low boards.
+#[test]
+fn no_captures_or_checks_at_the_start() {
+    for files in (8..=26).step_by(2) {
+        for ranks in 8..=26 {
+            let size = BoardSize::new(files, ranks).unwrap();
+            for setup in Setup::ALL {
+                let mut pos = Position::with(size, setup, Rules::for_size(size));
+                assert!(!pos.in_check());
+                for mv in pos.legal_moves() {
+                    assert_eq!(pos.at(mv.to), None, "{size} {setup:?}");
+                    pos.make(mv);
+                    assert!(!pos.in_check(), "{size} {setup:?}");
+                    pos.unmake();
+                }
+            }
+        }
+    }
 }
 
 #[test]

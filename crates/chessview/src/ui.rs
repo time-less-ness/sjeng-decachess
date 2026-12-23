@@ -414,6 +414,19 @@ impl Ui {
         column.add_child(&row);
     }
 
+    /// The lists in the open question, for the self-test.
+    pub fn lists(&self) -> Vec<Gd<OptionButton>> {
+        let Some(question) = &self.question else {
+            return vec![];
+        };
+        let found = question
+            .find_children_ex("*")
+            .type_("OptionButton")
+            .owned(false)
+            .done();
+        found.iter_shared().map(|n| n.cast()).collect()
+    }
+
     pub fn ask_new(&mut self, now: &Config) {
         let unit = self.unit;
         let mut column = self.ask("New game");
@@ -435,8 +448,8 @@ impl Ui {
         let files = choice(sizes(2).map(|n| n.to_string()), index(now.size.files(), 2));
         let ranks = choice(sizes(1).map(|n| n.to_string()), index(now.size.ranks(), 1));
         let sides = choice(
-            ["More pieces", "Empty"].map(String::from),
-            (now.setup == Setup::Centred) as i32,
+            Setup::ALL.map(|s| setup_name(s).to_string()),
+            setup_index(now.setup),
         );
         let players = |p: Player| {
             let names = ["You", "Computer"].map(String::from);
@@ -451,11 +464,12 @@ impl Ui {
         line("White", &white);
         line("Black", &black);
         line("Computer", &level);
-        // The usual setup for the new width.
-        let mut follow = sides.clone();
-        files.signals().item_selected().connect(move |i| {
-            let size = BoardSize::new(BoardSize::MIN + 2 * i as u8, 10).unwrap_or_default();
-            follow.select((Setup::for_size(size) == Setup::Centred) as i32);
+        // The usual setup for the new width, but keep a special one.
+        let (f, r, mut s) = (files.clone(), ranks.clone(), sides.clone());
+        files.signals().item_selected().connect(move |_| {
+            if matches!(chosen_setup(&s), Setup::Normal | Setup::Centred) {
+                s.select(setup_index(Setup::for_size(chosen_size(&f, &r))));
+            }
         });
 
         let mut row = row(unit);
@@ -471,16 +485,9 @@ impl Ui {
                 0 => Player::Human,
                 _ => Player::Computer,
             };
-            let size = BoardSize::new(
-                BoardSize::MIN + 2 * files.get_selected() as u8,
-                BoardSize::MIN + ranks.get_selected() as u8,
-            );
             send.borrow_mut().push(Command::New(Config {
-                size: size.unwrap_or_default(),
-                setup: match sides.get_selected() {
-                    0 => Setup::Full,
-                    _ => Setup::Centred,
-                },
+                size: chosen_size(&files, &ranks),
+                setup: chosen_setup(&sides),
                 players: [player(&white), player(&black)],
                 level: Level::new(level.get_selected() as u8 + 1),
             }));
@@ -565,6 +572,32 @@ fn choice(items: impl IntoIterator<Item = String>, selected: i32) -> Gd<OptionBu
     }
     c.select(selected);
     c
+}
+
+fn setup_name(setup: Setup) -> &'static str {
+    match setup {
+        Setup::Normal => "Normal pieces",
+        Setup::Powerful => "Powerful pieces",
+        Setup::Queens => "Queens",
+        Setup::Centred => "Empty",
+    }
+}
+
+fn setup_index(setup: Setup) -> i32 {
+    let at = Setup::ALL.iter().position(|&s| s == setup);
+    at.expect("ALL has each setup") as i32
+}
+
+fn chosen_setup(choice: &Gd<OptionButton>) -> Setup {
+    Setup::ALL[choice.get_selected() as usize]
+}
+
+fn chosen_size(files: &Gd<OptionButton>, ranks: &Gd<OptionButton>) -> BoardSize {
+    let size = BoardSize::new(
+        BoardSize::MIN + 2 * files.get_selected() as u8,
+        BoardSize::MIN + ranks.get_selected() as u8,
+    );
+    size.unwrap_or_default()
 }
 
 fn level_choice() -> Gd<OptionButton> {

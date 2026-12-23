@@ -4,15 +4,20 @@
 use std::time::{Duration, Instant};
 
 use crate::table::{Bound, Table};
-use crate::{Eval, Kind, Move, MoveKind, Position};
+use crate::{Eval, Kind, Move, MoveKind, Position, Sq};
 
 const MATE: i32 = 32_000;
 /// Scores above this are a mate.
 const MATE_NEAR: i32 = 31_000;
 const INFINITE: i32 = 32_500;
 const MAX_PLY: usize = 100;
+/// The best line has this many half moves, if they are known.
+const LINE: usize = 8;
+/// After this many nodes in one search of captures, only captures on the square of the
+/// last move count. If not, it does not end when there are many queens.
+const CAPTURE_NODES: u64 = 100;
 
-/// When a search stops. It always completes depth 1.
+/// When a search stops. It always looks at one move or more.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub depth: u8,
@@ -77,7 +82,11 @@ pub struct Search<'a> {
     start: Instant,
     nodes: u64,
     depth: u8,
+    /// A first move has a score.
+    scored: bool,
     stopped: bool,
+    /// The value of `nodes` at which the search of captures becomes narrow.
+    narrow_at: u64,
     killers: [[Option<Move>; 2]; MAX_PLY + 1],
     /// [piece * cells + to]
     history: Vec<i32>,
@@ -110,7 +119,9 @@ impl<'a> Search<'a> {
             start: Instant::now(),
             nodes: 0,
             depth: 0,
+            scored: false,
             stopped: false,
+            narrow_at: 0,
             killers: [[None; 2]; MAX_PLY + 1],
             lists: vec![],
             lines: vec![vec![]; MAX_PLY + 2],
@@ -203,13 +214,12 @@ impl<'a> Search<'a> {
                 return top;
             }
             roots[i].score = score;
+            self.scored = true;
             if score > top {
                 top = score;
                 if score > alpha || best.depth == 0 {
                     alpha = alpha.max(score);
-                    let mut line = vec![mv];
-                    line.extend_from_slice(&self.lines[1]);
-                    best.line = line;
+                    best.line = self.whole_line(mv);
                     best.score = score;
                     best.depth = self.depth;
                     best.mate_in = mate_in(score);
@@ -226,6 +236,33 @@ impl<'a> Search<'a> {
             roots[1..].sort_by_key(|r| std::cmp::Reverse(r.nodes));
         }
         top
+    }
+
+    /// The best line after this first move. The search can cut it short: then the table
+    /// knows how it goes on.
+    fn whole_line(&mut self, first: Move) -> Vec<Move> {
+        let mut line = vec![first];
+        line.extend_from_slice(&self.lines[1]);
+        for &mv in &line {
+            self.pos.make(mv);
+        }
+        let mut made = line.len();
+        while line.len() < LINE && !self.is_draw() {
+            let Some(mv) = self.table.get(self.pos.hash()).and_then(|e| e.mv()) else {
+                break;
+            };
+            // Two positions can have the same place in the table.
+            if !self.pos.legal_moves().contains(&mv) {
+                break;
+            }
+            self.pos.make(mv);
+            line.push(mv);
+            made += 1;
+        }
+        for _ in 0..made {
+            self.pos.unmake();
+        }
+        line
     }
 
     fn tell(&mut self, roots: &[Root], best: &mut Thinking) {
@@ -248,8 +285,8 @@ impl<'a> Search<'a> {
 
     fn check_limits(&mut self) {
         self.nodes += 1;
-        // Depth 1 must end, so that there is always a move.
-        if self.depth > 1
+        // There must always be a move.
+        if self.scored
             && (self.nodes >= self.limits.nodes
                 || self.nodes.is_multiple_of(1024)
                     && (self.start.elapsed() >= self.limits.time || (self.stop)()))
@@ -292,7 +329,8 @@ impl<'a> Search<'a> {
             return 0;
         }
         if depth <= 0 {
-            return self.captures(alpha, beta, ply);
+            self.narrow_at = self.nodes + CAPTURE_NODES;
+            return self.captures(alpha, beta, ply, None);
         }
         self.check_limits();
         if self.stopped {
@@ -420,7 +458,8 @@ impl<'a> Search<'a> {
     }
 
     /// Only captures, until the position is quiet. In check: all moves.
-    fn captures(&mut self, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+    /// `last`: the target of the last move in this search.
+    fn captures(&mut self, mut alpha: i32, beta: i32, ply: usize, last: Option<Sq>) -> i32 {
         self.lines[ply].clear();
         self.check_limits();
         if self.stopped {
@@ -429,7 +468,7 @@ impl<'a> Search<'a> {
         if ply >= MAX_PLY {
             return self.evaluate();
         }
-        let check = self.pos.in_check();
+        let check = self.nodes < self.narrow_at && self.pos.in_check();
         let mut best = ply as i32 - MATE;
         let mut still = -INFINITE;
         if !check {
@@ -452,11 +491,14 @@ impl<'a> Search<'a> {
                 if still + self.gain(mv) + 150 <= alpha {
                     continue;
                 }
+                if self.nodes >= self.narrow_at && last.is_some_and(|sq| sq != mv.to) {
+                    continue;
+                }
             }
             if !self.pos.try_make(mv) {
                 continue;
             }
-            let score = -self.captures(-beta, -alpha, ply + 1);
+            let score = -self.captures(-beta, -alpha, ply + 1, Some(mv.to));
             self.pos.unmake();
             if self.stopped {
                 break;

@@ -16,6 +16,8 @@ uniform float strength = 1.0;
 uniform float grown = 1.0;
 // The target has a piece that would be taken.
 uniform bool takes = false;
+// A move of the other side: amber, not blue.
+uniform bool theirs = false;
 
 varying vec2 at;
 
@@ -46,8 +48,18 @@ void fragment() {
 		: 0.75 * smoothstep(0.40, 0.05, r);
 	float light = max(body, end * there);
 
+	// The head of the arrow: its point is just before the middle of the target.
+	float slope = bend * 4.0 * (1.0 - 2.0 * t) / way;
+	float back = way - 0.06 - at.x;
+	float across = abs(at.y - bend * 4.0 * t * (1.0 - t)) / sqrt(1.0 + slope * slope);
+	float wide = 0.62 * back;
+	float head = smoothstep(0.0, 0.03, wide - across) * smoothstep(0.42, 0.39, back);
+	light = max(light, head * there);
+
 	// Brighter in the middle.
-	vec3 color = mix(vec3(0.10, 0.56, 0.86), vec3(0.42, 0.86, 1.0), smoothstep(0.35, 1.0, light));
+	vec3 deep = theirs ? vec3(0.86, 0.48, 0.08) : vec3(0.10, 0.56, 0.86);
+	vec3 bright = theirs ? vec3(1.0, 0.80, 0.36) : vec3(0.42, 0.86, 1.0);
+	vec3 color = mix(deep, bright, smoothstep(0.35, 1.0, light));
 	ALBEDO = to_linear(color);
 	ALPHA = clamp(light * strength, 0.0, 1.0);
 }

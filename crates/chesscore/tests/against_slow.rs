@@ -129,16 +129,16 @@ sizes! {
     s8x8: "8x8" Centred 60,
     s8x9: "8x9" Centred 60,
     s10x10: "10x10" Centred 80,
-    s10x8_full: "10x8" Full 40,
-    s12x10_full: "12x10" Full 50,
+    s10x8_normal: "10x8" Normal 40,
+    s12x10_normal: "12x10" Normal 50,
     s12x12: "12x12" Centred 30,
-    s26x9_full: "26x9" Full 12,
+    s26x9_normal: "26x9" Normal 12,
 }
 
 // Random games on tall boards seldom get to en passant. See `long_leaps`.
 #[test]
-fn s14x18_full() {
-    let seen = games(&start("14x18", Setup::Full), 12, 300);
+fn s14x18_normal() {
+    let seen = games(&start("14x18", Setup::Normal), 12, 300);
     assert!(seen.castles > 0 && seen.checks > 0);
 }
 
@@ -149,8 +149,20 @@ fn s8x18() {
 }
 
 #[test]
-fn s26x26_full() {
-    games(&start("26x26", Setup::Full), 2, 100);
+fn s26x26_normal() {
+    games(&start("26x26", Setup::Normal), 2, 100);
+}
+
+#[test]
+fn s12x10_powerful() {
+    let seen = games(&start("12x10", Setup::Powerful), 20, 300);
+    assert!(seen.checks > 0);
+}
+
+#[test]
+fn s14x14_queens() {
+    let seen = games(&start("14x14", Setup::Queens), 10, 300);
+    assert!(seen.checks > 0);
 }
 
 /// Pawns that wait beside the long first moves of the other side.

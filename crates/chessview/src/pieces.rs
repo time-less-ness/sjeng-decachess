@@ -62,10 +62,6 @@ impl PieceSet {
         }
     }
 
-    pub fn lift(&self) -> f32 {
-        self.lift
-    }
-
     /// For another board size.
     pub fn set_lift(&mut self, lift: f32) {
         self.lift = lift;

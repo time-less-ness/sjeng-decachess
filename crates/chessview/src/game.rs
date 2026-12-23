@@ -21,9 +21,12 @@ use crate::thoughts::{Show, Thoughts};
 use crate::ui::{Command, Ui};
 
 const WHEEL_ZOOM: f32 = 1.1;
-/// The pieces stand this far above the board: this part of the distance to the eye. Then the
-/// board does not hide the lines at their feet when the view is flat.
-const LIFT: f32 = 0.0013;
+/// The pieces float this far above the board. The gap to the reflection is two times this, so
+/// the board looks like glass. The board also does not hide the lines at their feet.
+const LIFT: f32 = 0.0225;
+/// On large boards they float higher: this part of the distance to the eye. If not, the lines
+/// around them get too thin.
+const LIFT_FAR: f32 = 0.0013;
 /// A mouse move of less than this many pixels is a click.
 const CLICK: f32 = 6.0;
 /// The computer shows its move after this many seconds or later.
@@ -149,7 +152,7 @@ impl INode3D for ChessGame {
         self.frames += 1;
         // The first frames have no fonts and shaders yet, and a thought must grow.
         let frame = if self.args.thinking.is_some() {
-            150
+            240
         } else {
             20
         };
@@ -229,7 +232,7 @@ impl ChessGame {
         let window = self.free_window();
         let black = config.seen_from() == Side::Black;
         let orbit = Orbit::new(size, window, black);
-        let lift = (LIFT * orbit.whole()).max(0.015);
+        let lift = (LIFT_FAR * orbit.whole()).max(LIFT);
         self.orbit = Some(orbit);
 
         if let Some(old) = self.board.take() {
@@ -288,10 +291,8 @@ impl ChessGame {
             return;
         };
         figures.update(seconds);
-        if let (Some(thoughts), Some(set), false) =
-            (&mut self.thoughts, &self.set, figures.is_moving())
-        {
-            thoughts.update(seconds, set, play);
+        if let (Some(thoughts), Some(set)) = (&mut self.thoughts, &self.set) {
+            thoughts.update(seconds, set, play, !figures.is_moving());
         }
         if let Some(t) = play.thinking() {
             if self.words.as_ref().is_none_or(|w| w.0 != t.nodes) {
@@ -681,8 +682,7 @@ impl ChessGame {
         }
         let window = self.window_size();
         if let (Some(mirror), Some(camera)) = (&mut self.mirror, &self.camera) {
-            let lift = self.set.as_ref().map_or(0.0, PieceSet::lift);
-            mirror.follow(camera, window, lift);
+            mirror.follow(camera, window);
         }
     }
 

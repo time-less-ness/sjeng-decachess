@@ -19,11 +19,15 @@ The engine is a Rust port of [Sjeng](https://sjeng.org). The 3D board runs in
 
 ## Thinking display
 
-Full: ribbons, a clear blue piece at the target of the best move, and words in the panel.
+The computer shows how it thinks the game will go on: up to three moves of each side. Its own
+moves are blue, and yours are amber. Later moves are weaker. When it drops an idea, the idea
+quickly goes away.
+
+Full: arrows of light, a clear ghost piece that goes along each arrow, and words in the panel.
 
 ![Full thinking display after 10 moves: a wide blue ribbon goes from the black queen on a10 to a blue ghost queen on a1](Sjeng-Decachess-Thinking-Full.jpg)
 
-Subtle: only the ribbons, and weaker.
+Subtle: only the arrows, and weaker.
 
 ![Subtle thinking display in the same position: weaker blue ribbons, no ghost piece and no words](Sjeng-Decachess-Thinking-Subtle.jpg)
 
@@ -31,8 +35,12 @@ Subtle: only the ribbons, and weaker.
 
 The rules are those of normal chess, with these changes:
 
-- **Setup:** the 8 usual pieces stand in the centre. On boards with 12 or more files, more
-  pieces and pawns fill the sides by default.
+- **Setup:** the 8 usual pieces and their pawns stand in the centre. Select what fills the side
+  files in the New game window. The front row is always pawns.
+  - Normal pieces: bishops and rooks. The default for 12 or more files.
+  - Powerful pieces: queens and rooks.
+  - Queens: only queens.
+  - Empty: the default for 8 and 10 files.
 - **First pawn move:** up to 2 squares on boards with 8 to 11 ranks. Taller boards permit more.
 - **Draw by move count:** 50 moves on boards up to 10x10. Larger boards permit more.
 
@@ -80,8 +88,9 @@ The view, as in Blender:
 
 On a Mac, Cmd is the same as Ctrl.
 
-In the thinking display, a wide ribbon had much search work. The clear blue piece stands where
-the best move goes. A ring shows a piece that the best move takes.
+In the thinking display, a wide arrow had much search work. Arrows with no ghost are other
+moves that the computer looks at now. A ring shows a piece that a move takes. Low levels do not
+look far, so they show fewer moves.
 
 ## Code
 
@@ -107,31 +116,19 @@ make shot ARGS="--top"    # a picture to out/shot.png
 make compare              # the C version and this one side by side (needs ImageMagick)
 ```
 
-## Phases
-
-Done:
-
-1. Clean start: Rust workspace, Godot project, Makefile
-2. Rules for all board sizes
-3. Engine
-4. Board
-5. Pieces
-6. Reflections and view controls
-7. Play: moves, undo, promotion, computer player, panel
-8. Thinking display
-
-To do:
-
-9. Opening book
+## TODO
+ - Opening book
    - Convert the book of the C version (`standard.lrn`) for the 10x10 board.
    - Make books for other sizes: `make book SIZE=12x10`. The engine plays against itself.
-   - The computer plays its first moves from the book. Now it can start with dull moves, such
-     as a rook into the corner.
+   - Can one playbook be adapted to many sizes with heuristics?
+ - Extra rows of pawns
+ - Different piece sets from 3D models
 
 ## Credits
 
 - Sjeng: Gian-Carlo Pascutto, based on work by Adrien Regimbald
 - Sjeng10x10, the C version for 10x10 boards: Philo Vivero
+- Sjeng-Decachess (this version): Mostly Claude Code with guidance from Timeless
 
 ## Licence
 

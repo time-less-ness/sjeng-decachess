@@ -37,8 +37,8 @@ impl Mirror {
         self.view.get_texture()
     }
 
-    /// Sees what `eye` sees in a mirror at height `y`.
-    pub fn follow(&mut self, eye: &Gd<Camera3D>, window: Vector2, y: f32) {
+    /// Sees what `eye` sees in the top of the board, which is at height 0.
+    pub fn follow(&mut self, eye: &Gd<Camera3D>, window: Vector2) {
         let size = Vector2i::new(window.x.max(2.0) as i32, window.y.max(2.0) as i32);
         if self.view.get_size() != size {
             self.view.set_size(size);
@@ -47,19 +47,17 @@ impl Mirror {
         self.camera.set_fov(eye.get_fov());
         self.camera.set_size(eye.get_size());
         self.camera
-            .set_global_transform(mirrored(eye.get_global_transform(), y));
+            .set_global_transform(mirrored(eye.get_global_transform()));
     }
 }
 
 /// The picture of this camera is upside down: the right side stays right.
-fn mirrored(eye: Transform3D, y: f32) -> Transform3D {
+fn mirrored(eye: Transform3D) -> Transform3D {
     let flip = |v: Vector3| Vector3::new(v.x, -v.y, v.z);
     let b = eye.basis;
-    let mut origin = flip(eye.origin);
-    origin.y += 2.0 * y;
     Transform3D::new(
         Basis::from_cols(flip(b.col_a()), -flip(b.col_b()), flip(b.col_c())),
-        origin,
+        flip(eye.origin),
     )
 }
 
@@ -73,10 +71,10 @@ mod tests {
             Basis::from_euler(EulerOrder::YXZ, Vector3::new(-0.9, -0.7, 0.0)),
             Vector3::new(-6.0, 12.0, 6.5),
         );
-        let (y, p) = (0.02, Vector3::new(1.0, 0.8, -2.0));
-        let below = Vector3::new(p.x, 2.0 * y - p.y, p.z);
+        let p = Vector3::new(1.0, 0.8, -2.0);
+        let below = Vector3::new(p.x, -p.y, p.z);
         let direct = eye.affine_inverse() * below;
-        let m = mirrored(eye, y);
+        let m = mirrored(eye);
         let seen = m.affine_inverse() * p;
         assert!(seen.distance_to(Vector3::new(direct.x, -direct.y, direct.z)) < 1e-4);
         // A real camera: not turned inside out.
