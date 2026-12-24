@@ -14,7 +14,7 @@ use godot::prelude::*;
 use crate::args::Args;
 use crate::board::{mark, square_at, Board, FRAME};
 use crate::figures::Figures;
-use crate::hand::{drag, natural_scroll, two_fingers, Act, Keys};
+use crate::hand::{drag, mouse_scale, natural_scroll, trackpad_scale, two_fingers, Act, Keys};
 use crate::mirror::{self, Mirror};
 use crate::orbit::{Orbit, Window, FIELD_OF_VIEW};
 use crate::pieces::{add_lights, PieceSet};
@@ -79,6 +79,8 @@ pub struct ChessGame {
     pub camera: Option<Gd<Camera3D>>,
     mirror: Option<Mirror>,
     natural_scroll: bool,
+    /// Makes the two-finger moves from Godot equally fast on all computers.
+    trackpad_scale: f32,
     /// All piece sets on the disk, and the number of the one in use.
     pub sets: Vec<Place>,
     pub set_now: usize,
@@ -130,6 +132,7 @@ impl INode3D for ChessGame {
         world.set_environment(&env);
         self.base_mut().add_child(&world);
         self.natural_scroll = natural_scroll();
+        self.trackpad_scale = trackpad_scale();
         let mut me: Gd<Node3D> = self.to_gd().upcast();
         self.mirror = Some(Mirror::new(&mut me));
 
@@ -224,7 +227,11 @@ impl INode3D for ChessGame {
                     shift: e.is_shift_pressed(),
                     ctrl: e.is_ctrl_pressed() || e.is_meta_pressed(),
                 };
-                let act = two_fingers(e.get_delta(), self.natural_scroll, keys);
+                let act = two_fingers(
+                    e.get_delta() * self.trackpad_scale,
+                    self.natural_scroll,
+                    keys,
+                );
                 return self.act(act, e.get_position());
             }
             Err(e) => e,
@@ -820,7 +827,8 @@ impl ChessGame {
                 shift: e.is_shift_pressed(),
                 ctrl: e.is_ctrl_pressed() || e.is_meta_pressed(),
             };
-            self.act(drag(e.get_relative(), right, keys), e.get_position());
+            let act = drag(e.get_relative(), mouse_scale(), right, keys);
+            self.act(act, e.get_position());
         }
     }
 
