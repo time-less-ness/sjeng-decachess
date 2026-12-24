@@ -6,7 +6,7 @@
 use std::fmt;
 
 use crate::position::castling_bit;
-use crate::{BoardSize, Color, Kind, Move, MoveKind, Outcome, Piece, Position, Rules, Sq};
+use crate::{BoardSize, Color, Forward, Kind, Move, MoveKind, Outcome, Piece, Position, Sq};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FenError(String);
@@ -33,6 +33,12 @@ const RIGHTS: [(char, Color, bool); 4] = [
 impl Position {
     /// The board size comes from the text. The rules are the usual ones for it.
     pub fn from_fen(fen: &str) -> Result<Self, FenError> {
+        Self::from_fen_with(fen, Forward::Full)
+    }
+
+    /// For a game that did not start at full distance. The text does not tell this, but
+    /// castling and the first pawn moves need it.
+    pub fn from_fen_with(fen: &str, forward: Forward) -> Result<Self, FenError> {
         let mut fields = fen.split_whitespace();
         let Some(board) = fields.next() else {
             return bad("empty");
@@ -51,7 +57,7 @@ impl Position {
             _ => return bad("the board is too large"),
         };
 
-        let mut pos = Self::empty(size, Rules::for_size(size));
+        let mut pos = Self::empty(size, forward);
         let geo = pos.geo.clone();
         for (rank, row) in rows.iter().enumerate() {
             for (file, piece) in row.iter().enumerate() {

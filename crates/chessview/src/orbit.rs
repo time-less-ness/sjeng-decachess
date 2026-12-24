@@ -1,6 +1,6 @@
 //! A camera that moves around the board. No Godot nodes here, only numbers.
 
-use chesscore::{BoardSize, Setup};
+use chesscore::{BoardSize, Forward, Setup};
 use godot::builtin::{Vector2, Vector3};
 
 use crate::board::FRAME;
@@ -149,9 +149,15 @@ pub struct Orbit {
 
 impl Orbit {
     /// `black`: the player sits on black's side.
-    pub fn new(size: BoardSize, setup: Setup, window: Window, black: bool) -> Self {
+    pub fn new(
+        size: BoardSize,
+        setup: Setup,
+        forward: Forward,
+        window: Window,
+        black: bool,
+    ) -> Self {
         let half = Vector2::new(size.files() as f32, size.ranks() as f32) / 2.0;
-        let whole = half + Vector2::new(FRAME + tray::room(size, setup), FRAME);
+        let whole = half + Vector2::new(FRAME + tray::room(size, setup, forward), FRAME);
         let yaw = CLASSIC_YAW + if black { 180.0 } else { 0.0 };
         let pose = Pose::classic(whole, window, yaw);
         Self {
@@ -296,7 +302,7 @@ mod tests {
 
     fn new(size: &str, window: Window, black: bool) -> Orbit {
         let size = size.parse().unwrap();
-        Orbit::new(size, Setup::for_size(size), window, black)
+        Orbit::new(size, Setup::for_size(size), Forward::Full, window, black)
     }
 
     fn orbit() -> Orbit {

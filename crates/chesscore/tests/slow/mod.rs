@@ -9,6 +9,8 @@ pub struct Slow {
     pub files: i32,
     pub ranks: i32,
     pub leap: i32,
+    /// Empty ranks, or knights, behind the pieces at the start.
+    pub behind: i32,
     /// (file, rank) from 0. Capital letters are white.
     pub board: BTreeMap<(i32, i32), char>,
     pub white: bool,
@@ -28,13 +30,14 @@ pub fn name(m: Mv) -> String {
 }
 
 impl Slow {
-    pub fn from_fen(fen: &str, leap: i32) -> Self {
+    pub fn from_fen(fen: &str, leap: i32, behind: i32) -> Self {
         let f: Vec<&str> = fen.split(' ').collect();
         let rows: Vec<&str> = f[0].split('/').collect();
         let mut s = Slow {
             files: 0,
             ranks: rows.len() as i32,
             leap,
+            behind,
             board: BTreeMap::new(),
             white: f[1] == "w",
             rights: f[2].chars().filter(|&c| c != '-').collect(),
@@ -57,7 +60,11 @@ impl Slow {
         }
         if f[3] != "-" {
             let file = (f[3].as_bytes()[0] - b'a') as i32;
-            let (start, dir) = if s.white { (s.ranks - 2, -1) } else { (1, 1) };
+            let (start, dir) = if s.white {
+                (s.ranks - 2 - behind, -1)
+            } else {
+                (1 + behind, 1)
+            };
             let mut r = start + dir;
             while !s.board.contains_key(&(file, r)) {
                 s.passed.push((file, r));
@@ -115,9 +122,9 @@ impl Slow {
             'q' => (af == ar || af * ar == 0) && clear(),
             'p' => {
                 let (dir, start) = if self.white {
-                    (1, 1)
+                    (1, 1 + self.behind)
                 } else {
-                    (-1, self.ranks - 2)
+                    (-1, self.ranks - 2 - self.behind)
                 };
                 let full = self.board.contains_key(&to);
                 let ahead = dr * dir;
@@ -175,9 +182,9 @@ impl Slow {
     /// King and rook squares of a castling right.
     fn homes(&self, right: char) -> ((i32, i32), (i32, i32)) {
         let r = if right.is_ascii_uppercase() {
-            0
+            self.behind
         } else {
-            self.ranks - 1
+            self.ranks - 1 - self.behind
         };
         let k = self.files / 2;
         let rook = if right.eq_ignore_ascii_case(&'k') {

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::{BoardSize, Eval, EvalParams, Limits, Move, Position, Search, Table, Thinking};
+use crate::{BoardSize, Color, Eval, EvalParams, Limits, Move, Position, Search, Table, Thinking};
 
 const TABLE_MB: usize = 64;
 
@@ -185,9 +185,10 @@ impl Drop for Engine {
 
 fn work(jobs: Receiver<Job>, answers: Sender<(u64, Answer)>, shared: &Shared, mut seed: u64) {
     let mut table = Table::new(TABLE_MB);
-    // The table is good for one board size and one noise.
-    let mut table_for: Option<(BoardSize, i32)> = None;
-    let mut eval: Option<(BoardSize, Eval)> = None;
+    // The table is good for one kind of board and one noise. The kind: the size, and where
+    // the pieces start.
+    let mut table_for: Option<((BoardSize, u8), i32)> = None;
+    let mut eval: Option<((BoardSize, u8), Eval)> = None;
     for job in jobs {
         let (id, pos, limits) = match job {
             Job::NewGame(s) => {
@@ -197,13 +198,13 @@ fn work(jobs: Receiver<Job>, answers: Sender<(u64, Answer)>, shared: &Shared, mu
             }
             Job::Search(id, pos, limits) => (id, pos, limits),
         };
-        let size = pos.size();
-        if table_for != Some((size, limits.noise)) {
+        let kind = (pos.size(), pos.geometry().home_rank(Color::White));
+        if table_for != Some((kind, limits.noise)) {
             table.clear();
-            table_for = Some((size, limits.noise));
+            table_for = Some((kind, limits.noise));
         }
-        if eval.as_ref().is_none_or(|e| e.0 != size) {
-            eval = Some((size, Eval::new(pos.geometry(), EvalParams::default())));
+        if eval.as_ref().is_none_or(|e| e.0 != kind) {
+            eval = Some((kind, Eval::new(pos.geometry(), EvalParams::default())));
         }
         let (_, eval) = eval.as_ref().expect("made above");
         let stop = || shared.stop.load(Ordering::Relaxed) >= id;

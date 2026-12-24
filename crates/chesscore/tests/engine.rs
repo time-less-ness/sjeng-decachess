@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use chesscore::{BoardSize, Engine, Eval, EvalParams, Level, Limits, Outcome, Position, Rules};
-use chesscore::{Move, Search, Setup, Table, Thinking};
+use chesscore::{BoardSize, Engine, Eval, EvalParams, Level, Limits, Outcome, Position};
+use chesscore::{Forward, Move, Search, Setup, Table, Thinking};
 
 fn search(pos: &Position, limits: Limits) -> (Move, Thinking) {
     let eval = Eval::new(pos.geometry(), EvalParams::default());
@@ -65,7 +65,7 @@ fn lines_are_legal_on_all_sizes() {
     for size in ["8x8", "10x10", "12x10", "14x18", "26x26", "8x26", "26x8"] {
         let size: BoardSize = size.parse().unwrap();
         for setup in Setup::ALL {
-            let mut pos = Position::with(size, setup, Rules::for_size(size));
+            let mut pos = Position::with(size, setup, Forward::Full);
             let before = pos.fen();
             let limits = Limits {
                 nodes: 30_000,
@@ -157,12 +157,32 @@ fn levels_stay_in_range() {
     }
 }
 
+/// Games with the pieces at different places.
+#[test]
+fn plays_with_pieces_forward() {
+    let size: BoardSize = "14x18".parse().unwrap();
+    for forward in Forward::ALL {
+        let mut pos = Position::with(size, Setup::Normal, forward);
+        for _ in 0..6 {
+            let limits = Limits {
+                nodes: 20_000,
+                ..Limits::default()
+            };
+            let (mv, _) = search(&pos, limits);
+            assert!(pos.legal_moves().contains(&mv), "{forward:?}");
+            print!("{} ", pos.san(mv));
+            pos.make(mv);
+        }
+        println!("{forward:?}");
+    }
+}
+
 #[test]
 fn stops_on_time() {
     for size in ["12x10", "26x26"] {
         let size: BoardSize = size.parse().unwrap();
         for setup in Setup::ALL {
-            let pos = Position::with(size, setup, Rules::for_size(size));
+            let pos = Position::with(size, setup, Forward::Full);
             let limits = Limits {
                 time: Duration::from_millis(200),
                 ..Limits::default()

@@ -154,14 +154,20 @@ impl Eval {
             grow(Kind::Queen, 900.0),
             0,
         ];
-        let table = |kind: Kind, t: &Table10| {
+        // `home`: the rank for the first row of the table. All ranks behind it are the same.
+        let table_from = |home: u8, kind: Kind, t: &Table10| {
             let mut v = vec![0i16; geo.cells()];
             for sq in geo.squares() {
+                let rank = geo.rank(sq).saturating_sub(home);
                 v[sq as usize] = values[kind as usize] as i16
-                    + stretch(t, geo.file(sq), geo.rank(sq), size.files(), size.ranks());
+                    + stretch(t, geo.file(sq), rank, size.files(), size.ranks() - home);
             }
             v
         };
+        let table = |kind, t: &Table10| table_from(0, kind, t);
+        // Pawns, and the king before the endgame, look at their own start place, not at the
+        // edge of the board: else a king that starts far forward walks back.
+        let home = geo.home_rank(Color::White);
         let zero = [[0; 5]; 10];
         let mut flip = vec![0; geo.cells()];
         for sq in geo.squares() {
@@ -169,19 +175,19 @@ impl Eval {
         }
         let kinds = |pawn, king| {
             [
-                table(Kind::Pawn, pawn),
+                table_from(home, Kind::Pawn, pawn),
                 table(Kind::Knight, &KNIGHT),
                 table(Kind::Bishop, &BISHOP),
                 table(Kind::Rook, &zero),
                 table(Kind::Queen, &zero),
-                table(Kind::King, king),
+                king,
             ]
         };
         Self {
             params,
             values,
-            middle: kinds(&PAWN, &KING),
-            end: kinds(&zero, &KING_END),
+            middle: kinds(&PAWN, table_from(home, Kind::King, &KING)),
+            end: kinds(&zero, table(Kind::King, &KING_END)),
             flip,
             full: 2 * (2 * (values[1] + values[2] + values[3]) + values[4]),
         }
@@ -378,9 +384,11 @@ mod tests {
             for ranks in 8..=26 {
                 let size = crate::BoardSize::new(files, ranks).unwrap();
                 for setup in crate::Setup::ALL {
-                    let pos = Position::with(size, setup, crate::Rules::for_size(size));
-                    let eval = Eval::new(pos.geometry(), EvalParams::default());
-                    assert_eq!(eval.score(&pos), 0, "{size} {setup:?}");
+                    for forward in crate::Forward::ALL {
+                        let pos = Position::with(size, setup, forward);
+                        let eval = Eval::new(pos.geometry(), EvalParams::default());
+                        assert_eq!(eval.score(&pos), 0, "{size} {setup:?} {forward:?}");
+                    }
                 }
             }
         }
@@ -392,7 +400,7 @@ mod tests {
         assert_eq!(open_mobility(8, 8, Kind::Bishop), 8.75);
         assert_eq!(open_mobility(8, 8, Kind::Rook), 14.0);
         let values = |n| {
-            let geo = Geometry::new(crate::BoardSize::new(n, n).unwrap());
+            let geo = Geometry::new(crate::BoardSize::new(n, n).unwrap(), 0);
             Eval::new(&geo, EvalParams::default()).values
         };
         // The larger the board, the more a bishop is worth than a knight.

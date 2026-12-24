@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use chesscore::{BoardSize, Color as Side, Kind, Level, Piece, Setup};
+use chesscore::{BoardSize, Color as Side, Forward, Kind, Level, Piece, Setup};
 use godot::classes::control::{LayoutPreset, MouseFilter, SizeFlags};
 use godot::classes::scroll_container::ScrollMode;
 use godot::classes::sub_viewport::UpdateMode;
@@ -34,6 +34,10 @@ pub enum Command {
     /// Redo. On the last move: the computer plays this turn, and you take the other side.
     Forward,
     Hurry,
+    /// The computer plays both sides from now on.
+    StartAuto,
+    /// If the computer plays both sides: you take the side that is to move.
+    StopAuto,
     Classic,
     /// To the view of the other player.
     Flip,
@@ -375,12 +379,12 @@ impl Ui {
             ("P", "Next piece set"),
         ];
         let right = [
+            ("A", "Computer plays both sides"),
             ("C", "Classic view"),
             ("F", "Flip board"),
             ("H", "Hide or show the panel"),
             ("?", "This table"),
-            ("Esc", "Close, or let go of a piece"),
-            ("", ""),
+            ("Esc", "Close, let go, or stop A"),
         ];
         let mut keys = GridContainer::new_alloc();
         keys.set_columns(5);
@@ -463,6 +467,7 @@ impl Ui {
             let mut choice = choice.clone();
             choice.set_custom_minimum_size(Vector2::new(190.0 * unit, 0.0));
             grid.add_child(&choice);
+            label
         };
         let sizes = |step: usize| (BoardSize::MIN..=BoardSize::MAX).step_by(step);
         let index = |v: u8, step: u8| ((v - BoardSize::MIN) / step) as i32;
@@ -471,6 +476,10 @@ impl Ui {
         let sides = choice(
             Setup::ALL.map(|s| setup_name(s).to_string()),
             setup_index(now.setup),
+        );
+        let forward = choice(
+            Forward::ALL.map(|f| forward_name(f).to_string()),
+            forward_index(now.forward),
         );
         let players = |p: Player| {
             let names = ["You", "Computer"].map(String::from);
@@ -482,9 +491,23 @@ impl Ui {
         line("Files", &files);
         line("Ranks", &ranks);
         line("Side files", &sides);
+        let forward_label = line("Pieces Forward", &forward);
         line("White", &white);
         line("Black", &black);
         line("Computer", &level);
+        // Only a long board has room behind the pieces.
+        let mut forward_line = [forward_label.upcast::<Control>(), forward.clone().upcast()];
+        let mut show_forward = move |size: BoardSize| {
+            for part in &mut forward_line {
+                part.set_visible(size.ranks() >= Forward::MIN_RANKS);
+            }
+        };
+        show_forward(now.size);
+        let (f, r) = (files.clone(), ranks.clone());
+        ranks
+            .signals()
+            .item_selected()
+            .connect(move |_| show_forward(chosen_size(&f, &r)));
         // The usual setup for the new width, but keep a special one.
         let (f, r, mut s) = (files.clone(), ranks.clone(), sides.clone());
         files.signals().item_selected().connect(move |_| {
@@ -506,9 +529,15 @@ impl Ui {
                 0 => Player::Human,
                 _ => Player::Computer,
             };
+            let size = chosen_size(&files, &ranks);
             send.borrow_mut().push(Command::New(Config {
-                size: chosen_size(&files, &ranks),
+                size,
                 setup: chosen_setup(&sides),
+                forward: if size.ranks() >= Forward::MIN_RANKS {
+                    Forward::ALL[forward.get_selected() as usize]
+                } else {
+                    Forward::Full
+                },
                 players: [player(&white), player(&black)],
                 level: Level::new(level.get_selected() as u8 + 1),
             }));
@@ -607,6 +636,21 @@ fn setup_name(setup: Setup) -> &'static str {
 fn setup_index(setup: Setup) -> i32 {
     let at = Setup::ALL.iter().position(|&s| s == setup);
     at.expect("ALL has each setup") as i32
+}
+
+fn forward_name(forward: Forward) -> &'static str {
+    match forward {
+        Forward::Full => "Full Distance",
+        Forward::Close => "Close Quarters",
+        Forward::Medium => "Medium Quarters",
+        Forward::CloseGuard => "Close Quarters Rear Guard",
+        Forward::MediumGuard => "Medium Quarters Rear Guard",
+    }
+}
+
+fn forward_index(forward: Forward) -> i32 {
+    let at = Forward::ALL.iter().position(|&f| f == forward);
+    at.expect("ALL has each distance") as i32
 }
 
 fn chosen_setup(choice: &Gd<OptionButton>) -> Setup {

@@ -1,4 +1,4 @@
-use chesscore::{BoardSize, Color, Outcome, Position, Rules, Setup};
+use chesscore::{BoardSize, Color, Forward, Kind, Outcome, Position, Rules, Setup};
 
 fn play(pos: &mut Position, moves: &str) {
     for m in moves.split_whitespace() {
@@ -19,7 +19,7 @@ fn fen(fen: &str) -> Position {
 fn setups() {
     let row = |size: &str, setup| {
         let size: BoardSize = size.parse().unwrap();
-        let pos = Position::with(size, setup, Rules::for_size(size));
+        let pos = Position::with(size, setup, Forward::Full);
         pos.fen().split('/').take(2).collect::<Vec<_>>().join("/")
     };
     // As in the old program.
@@ -41,13 +41,15 @@ fn no_captures_or_checks_at_the_start() {
         for ranks in 8..=26 {
             let size = BoardSize::new(files, ranks).unwrap();
             for setup in Setup::ALL {
-                let mut pos = Position::with(size, setup, Rules::for_size(size));
-                assert!(!pos.in_check());
-                for mv in pos.legal_moves() {
-                    assert_eq!(pos.at(mv.to), None, "{size} {setup:?}");
-                    pos.make(mv);
-                    assert!(!pos.in_check(), "{size} {setup:?}");
-                    pos.unmake();
+                for forward in Forward::ALL {
+                    let mut pos = Position::with(size, setup, forward);
+                    assert!(!pos.in_check());
+                    for mv in pos.legal_moves() {
+                        assert_eq!(pos.at(mv.to), None, "{size} {setup:?} {forward:?}");
+                        pos.make(mv);
+                        assert!(!pos.in_check(), "{size} {setup:?} {forward:?}");
+                        pos.unmake();
+                    }
                 }
             }
         }
@@ -56,8 +58,63 @@ fn no_captures_or_checks_at_the_start() {
 
 #[test]
 fn pawn_leap_by_size() {
-    let leap = |s: &str| Rules::for_size(s.parse().unwrap()).pawn_leap;
+    let leap = |s: &str| Rules::new(s.parse().unwrap(), Forward::Full).pawn_leap;
     assert_eq!(["8x8", "10x10", "10x12", "14x18"].map(leap), [2, 2, 3, 6]);
+}
+
+#[test]
+fn pieces_forward() {
+    let board = |size: &str, forward| {
+        let size: BoardSize = size.parse().unwrap();
+        let pos = Position::with(size, Setup::Centred, forward);
+        let fen = pos.fen();
+        // Black's half and the middle. White's half is the same.
+        let rows: Vec<_> = fen.split(' ').next().unwrap().split('/').collect();
+        let mirror: Vec<_> = rows.iter().rev().map(|r| r.to_lowercase()).collect();
+        assert_eq!(rows.join("/").to_lowercase(), mirror.join("/"));
+        let between = rows.iter().rposition(|r| *r == "pppppppp").unwrap() + 1
+            ..rows.iter().position(|r| *r == "PPPPPPPP").unwrap();
+        (rows[..between.start].join("/"), between.len())
+    };
+    use Forward::*;
+    let men = "rnbqkbnr/pppppppp";
+    let guard = "nnnnnnnn/rnbqkbnr/pppppppp";
+    for (size, forward, half, between) in [
+        ("8x12", Full, men.to_string(), 8),
+        ("8x12", Close, format!("8/8/{men}"), 4),
+        ("8x12", Medium, format!("8/{men}"), 6),
+        ("8x12", CloseGuard, format!("8/{guard}"), 4),
+        ("8x12", MediumGuard, guard.to_string(), 6),
+        ("8x13", CloseGuard, format!("8/{guard}"), 5),
+        ("8x18", MediumGuard, format!("8/8/8/{guard}"), 6),
+        // No room.
+        ("8x11", CloseGuard, men.to_string(), 7),
+    ] {
+        assert_eq!(board(size, forward), (half, between), "{size} {forward:?}");
+    }
+}
+
+#[test]
+fn pieces_forward_have_the_usual_moves() {
+    let size: BoardSize = "8x18".parse().unwrap();
+    let leap = |forward| Rules::new(size, forward).pawn_leap;
+    assert_eq!(Forward::ALL.map(leap), [6, 2, 2, 2, 2]);
+
+    // White's king is on e6, and black's on e13.
+    let mut pos = Position::with(size, Setup::Centred, Forward::Close);
+    play(&mut pos, "e7e9 e12e10 g6f8 g13f11 f6e7 f13e12 e6g6 e13g13");
+    let fen = pos.fen();
+    assert!(
+        fen.contains("/rnbq1rk1/") && fen.contains("/RNBQ1RK1/"),
+        "{fen}"
+    );
+    // A pawn behind the enemy goes on to the edge of the board.
+    let fen = "8/P7/8/8/8/rnbqkbnr/8/8/8/8/8/8/RNBQKBNR/8/8/8/8/8 w KQkq - 0 1";
+    let mut pos = Position::from_fen_with(fen, Forward::Close).unwrap();
+    let mv = pos.parse_move("a17a18n").unwrap();
+    pos.make(mv);
+    let there = pos.at(pos.parse_sq("a18").unwrap()).unwrap();
+    assert_eq!(there.kind, Kind::Knight);
 }
 
 #[test]

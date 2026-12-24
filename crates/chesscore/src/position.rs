@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::geometry::step;
 use crate::piece::Cell;
-use crate::{BoardSize, Color, Geometry, Kind, Move, MoveKind, Piece, Rules, Setup, Sq};
+use crate::{BoardSize, Color, Forward, Geometry, Kind, Move, MoveKind, Piece, Rules, Setup, Sq};
 
 const NONE: Sq = 0;
 
@@ -60,11 +60,11 @@ pub(crate) fn castling_bit(color: Color, king_side: bool) -> u8 {
 impl Position {
     /// The start position, with the usual setup and rules for this size.
     pub fn new(size: BoardSize) -> Self {
-        Self::with(size, Setup::for_size(size), Rules::for_size(size))
+        Self::with(size, Setup::for_size(size), Forward::Full)
     }
 
-    pub fn with(size: BoardSize, setup: Setup, rules: Rules) -> Self {
-        let mut pos = Self::empty(size, rules);
+    pub fn with(size: BoardSize, setup: Setup, forward: Forward) -> Self {
+        let mut pos = Self::empty(size, forward);
         for file in 0..size.files() {
             let Some(kind) = setup.back_rank(size, file) else {
                 continue;
@@ -76,6 +76,13 @@ impl Position {
                     geo.sq(file, geo.pawn_rank(color)),
                     Piece::new(color, Kind::Pawn),
                 );
+                if forward.has_guard(size) {
+                    let rank = match color {
+                        Color::White => geo.home_rank(color) - 1,
+                        Color::Black => geo.home_rank(color) + 1,
+                    };
+                    pos.put(geo.sq(file, rank), Piece::new(color, Kind::Knight));
+                }
             }
         }
         pos.castling = 0b1111;
@@ -83,14 +90,14 @@ impl Position {
         pos
     }
 
-    pub(crate) fn empty(size: BoardSize, rules: Rules) -> Self {
-        let geo = Arc::new(Geometry::new(size));
+    pub(crate) fn empty(size: BoardSize, forward: Forward) -> Self {
+        let geo = Arc::new(Geometry::new(size, forward.behind(size)));
         let mut cells = vec![Cell::Off; geo.cells()];
         for sq in geo.squares() {
             cells[sq as usize] = Cell::Empty;
         }
         Self {
-            rules,
+            rules: Rules::new(size, forward),
             slot: vec![0; cells.len()],
             cells,
             pieces: [vec![], vec![]],
@@ -384,7 +391,7 @@ impl Position {
     fn pawn_moves<const QUIET: bool>(&self, from: Sq, out: &mut Vec<Move>) {
         let geo = &*self.geo;
         let forward = geo.forward(self.side);
-        let last_rank = geo.home_rank(self.side.other());
+        let last_rank = geo.last_rank(self.side);
         let mut push = |to: Sq| {
             if geo.rank(to) == last_rank {
                 for k in Kind::PROMOTIONS {

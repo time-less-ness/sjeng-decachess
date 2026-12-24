@@ -6,10 +6,12 @@ pub type Sq = u16;
 
 const BORDER: usize = 2;
 
-/// All that depends on the board size only: steps in the array and hash keys.
+/// All that stays the same in a game: steps in the array, hash keys, and the start ranks.
 #[derive(Debug)]
 pub struct Geometry {
     size: BoardSize,
+    /// The number of ranks behind the pieces at the start.
+    behind: u8,
     stride: usize,
     pub(crate) knight: [i16; 8],
     /// The first four are diagonal, the last four straight.
@@ -21,7 +23,7 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    pub fn new(size: BoardSize) -> Self {
+    pub fn new(size: BoardSize, behind: u8) -> Self {
         let stride = size.files() as usize + 2 * BORDER;
         let cells = stride * (size.ranks() as usize + 2 * BORDER);
         let s = stride as i16;
@@ -30,6 +32,7 @@ impl Geometry {
         let mut key = || splitmix64(&mut state);
         Self {
             size,
+            behind,
             stride,
             knight: [
                 2 * s + 1,
@@ -106,15 +109,23 @@ impl Geometry {
 
     pub fn home_rank(&self, color: Color) -> u8 {
         match color {
-            Color::White => 0,
-            Color::Black => self.size.ranks() - 1,
+            Color::White => self.behind,
+            Color::Black => self.size.ranks() - 1 - self.behind,
         }
     }
 
     pub fn pawn_rank(&self, color: Color) -> u8 {
         match color {
-            Color::White => 1,
-            Color::Black => self.size.ranks() - 2,
+            Color::White => self.home_rank(color) + 1,
+            Color::Black => self.home_rank(color) - 1,
+        }
+    }
+
+    /// The edge of the board, where a pawn of this colour promotes.
+    pub fn last_rank(&self, color: Color) -> u8 {
+        match color {
+            Color::White => self.size.ranks() - 1,
+            Color::Black => 0,
         }
     }
 

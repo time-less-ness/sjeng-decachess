@@ -5,7 +5,7 @@ mod slow;
 
 use std::collections::BTreeSet;
 
-use chesscore::{BoardSize, Kind, MoveKind, Position, Rules, Setup};
+use chesscore::{BoardSize, Forward, Kind, MoveKind, Position, Setup};
 use slow::Slow;
 
 struct Rng(u64);
@@ -30,13 +30,18 @@ struct Seen {
 }
 
 fn games(start: &Position, seeds: u64, plies: usize) -> Seen {
+    games_from(start, Forward::Full, seeds, plies)
+}
+
+fn games_from(start: &Position, forward: Forward, seeds: u64, plies: usize) -> Seen {
+    let behind = forward.behind(start.size()) as i32;
     let mut seen = Seen::default();
     let rules = start.rules();
     for seed in 0..seeds {
         let mut rng = Rng(seed * 7919 + 1);
         let mut pos = start.clone();
         let first = (pos.fen(), pos.hash());
-        let mut slow = Slow::from_fen(&pos.fen(), rules.pawn_leap as i32);
+        let mut slow = Slow::from_fen(&pos.fen(), rules.pawn_leap as i32, behind);
         for _ in 0..plies {
             let moves = pos.legal_moves();
             let slow_moves = slow.moves();
@@ -84,10 +89,10 @@ fn games(start: &Position, seeds: u64, plies: usize) -> Seen {
 
             // The FEN has all of the state, and its hash is the same.
             let fen = pos.fen();
-            let again = Position::from_fen(&fen).unwrap();
+            let again = Position::from_fen_with(&fen, forward).unwrap();
             assert_eq!(again.fen(), fen);
             assert_eq!(again.hash(), pos.hash(), "{fen}");
-            let mut from_fen = Slow::from_fen(&fen, rules.pawn_leap as i32);
+            let mut from_fen = Slow::from_fen(&fen, rules.pawn_leap as i32, behind);
             // The real rules forget en passant when no capture is legal.
             if fen.split(' ').nth(3) == Some("-") {
                 from_fen.passed = slow.passed.clone();
@@ -107,7 +112,7 @@ fn games(start: &Position, seeds: u64, plies: usize) -> Seen {
 
 fn start(size: &str, setup: Setup) -> Position {
     let size: BoardSize = size.parse().unwrap();
-    Position::with(size, setup, Rules::for_size(size))
+    Position::with(size, setup, Forward::Full)
 }
 
 fn check(size: &str, setup: Setup, seeds: u64) {
@@ -165,6 +170,21 @@ fn s14x14_queens() {
     assert!(seen.checks > 0);
 }
 
+#[test]
+fn pieces_forward() {
+    let mut all = Seen::default();
+    for (size, setup) in [("8x12", Setup::Centred), ("12x13", Setup::Normal)] {
+        for forward in Forward::ALL {
+            let pos = Position::with(size.parse().unwrap(), setup, forward);
+            let seen = games_from(&pos, forward, 15, 300);
+            all.castles += seen.castles;
+            all.en_passant += seen.en_passant;
+            all.promotions += seen.promotions;
+        }
+    }
+    assert!(all.castles > 0 && all.en_passant > 0 && all.promotions > 0);
+}
+
 /// Pawns that wait beside the long first moves of the other side.
 #[test]
 fn long_leaps() {
@@ -176,5 +196,5 @@ fn long_leaps() {
 #[test]
 fn slow_rules_know_the_8x8_counts() {
     let fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
-    assert_eq!(Slow::from_fen(fen, 2).perft(2), 2039);
+    assert_eq!(Slow::from_fen(fen, 2, 0).perft(2), 2039);
 }

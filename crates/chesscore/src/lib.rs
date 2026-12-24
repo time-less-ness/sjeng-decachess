@@ -22,7 +22,7 @@ pub use moves::{Move, MoveKind};
 pub use notation::FenError;
 pub use piece::{Color, Kind, Piece};
 pub use position::{Outcome, Position};
-pub use rules::{Rules, Setup};
+pub use rules::{Forward, Rules, Setup};
 pub use search::{Candidate, Limits, Search, Thinking};
 pub use size::{BoardSize, SizeError};
 pub use table::Table;

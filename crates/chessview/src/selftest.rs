@@ -228,7 +228,7 @@ impl SelfTest {
             }
             48 => {
                 let lists = game.ui.as_ref().unwrap().lists();
-                let [files, _, sides, ..] = &lists[..] else {
+                let [files, ranks, sides, forward, ..] = &lists[..] else {
                     return Err("no lists for a new game".into());
                 };
                 let pick = |list: &Gd<OptionButton>, item: &str| {
@@ -251,6 +251,13 @@ impl SelfTest {
                 pick(sides, "Queens")?;
                 pick(files, "16")?;
                 see("Queens")?;
+                // Only a long board has the list for the distance.
+                check(!forward.is_visible(), "a distance on a short board")?;
+                pick(ranks, "12")?;
+                check(forward.is_visible(), "no distance on a long board")?;
+                pick(forward, "Close Quarters Rear Guard")?;
+                pick(ranks, "11")?;
+                check(!forward.is_visible(), "the distance is still there")?;
                 send(game, Command::Cancel);
                 Ok(true)
             }
@@ -418,6 +425,27 @@ impl SelfTest {
                     there == Some(Kind::Knight),
                     "near: the knight is on another square",
                 )
+            }
+            // The computer plays both sides, until Esc. The first Esc only closes the help.
+            79 => {
+                send(game, Command::Level(Level::new(1)));
+                self.mouse = vec![Mouse::Key('a')];
+                Ok(true)
+            }
+            80 => Ok(count(game) >= 12),
+            81 => {
+                self.mouse = vec![Mouse::Key(ESC), Mouse::Key('?')];
+                Ok(true)
+            }
+            82 => {
+                let play = game.play.as_ref().unwrap();
+                check(play.is_auto(), "Esc in the help stopped the game")?;
+                self.mouse = vec![Mouse::Key(ESC)];
+                Ok(true)
+            }
+            83 => {
+                let play = game.play.as_ref().unwrap();
+                check(play.is_open(), "Esc did not give the turn to a human")
             }
             _ => {
                 self.end(game, Ok(()));

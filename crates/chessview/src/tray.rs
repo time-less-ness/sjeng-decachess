@@ -1,7 +1,7 @@
 //! The captured pieces lie beside the board, at the right hand of the player who took them.
 //! They are in line, but not quite. No Godot nodes here.
 
-use chesscore::{BoardSize, Color, Piece, Setup};
+use chesscore::{BoardSize, Color, Forward, Piece, Setup};
 use godot::builtin::Vector3;
 
 use crate::board::{FRAME, THICKNESS};
@@ -22,10 +22,10 @@ fn line(size: BoardSize) -> (f32, usize) {
 }
 
 /// The room at each side of the board for all pieces that a player can take.
-pub fn room(size: BoardSize, setup: Setup) -> f32 {
+pub fn room(size: BoardSize, setup: Setup, forward: Forward) -> f32 {
     let files = (0..size.files()).filter(|f| setup.back_rank(size, *f).is_some());
-    // A piece and a pawn on each file, but nobody takes the king.
-    let most = 2 * files.count() - 1;
+    // A piece and a pawn on each file, and perhaps a knight. But nobody takes the king.
+    let most = (2 + forward.has_guard(size) as usize) * files.count() - 1;
     DEPTH * most.div_ceil(line(size).1) as f32
 }
 
@@ -101,8 +101,13 @@ mod tests {
         for (size, rows) in [("8x8", 1), ("10x10", 1), ("26x8", 4), ("8x26", 1)] {
             let size: BoardSize = size.parse().unwrap();
             let setup = Setup::for_size(size);
-            assert_eq!(room(size, setup), DEPTH * rows as f32, "{size}");
+            let room = room(size, setup, Forward::Full);
+            assert_eq!(room, DEPTH * rows as f32, "{size}");
         }
+        // 77 pieces, 20 in a line.
+        let size: BoardSize = "26x12".parse().unwrap();
+        let guard = room(size, Setup::Normal, Forward::MediumGuard);
+        assert_eq!(guard, DEPTH * 4.0);
         let far = at("26x8", Color::Black, 50).0.x - 13.0 - FRAME;
         assert!(far > 3.0 * DEPTH && far < 4.0 * DEPTH);
     }

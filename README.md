@@ -27,6 +27,8 @@ moves are blue, and yours are amber. Later moves are weaker. When it drops an id
 quickly goes away.
 
 Full: arrows of light, a clear ghost piece that goes along each arrow, and words in the panel.
+In this screenshot, we also are using the Sharp pieces, in case you want a more classic Chess
+piece look and feel.
 
 ![Full thinking display after 10 moves: a wide blue ribbon goes from the black queen on a10 to a blue ghost queen on a1](Sjeng-Decachess-Thinking-Full.jpg)
 
@@ -44,7 +46,15 @@ The rules are those of normal chess, with these changes:
   - Powerful pieces: queens and rooks.
   - Queens: only queens.
   - Empty: the default for 8 and 10 files.
-- **First pawn move:** up to 2 squares on boards with 8 to 11 ranks. Taller boards permit more.
+- **Pieces Forward:** on boards with 12 or more ranks, select how near the two sides start.
+  - Full Distance: on the first ranks. The default.
+  - Close Quarters: 4 empty ranks between the pawns, as in normal chess.
+  - Medium Quarters: 6 empty ranks between the pawns.
+  - Rear Guard, for Close or Medium: also a row of knights directly behind the pieces.
+  - With an odd number of ranks, there is one more empty rank between the pawns.
+  - Pawns promote on the last rank of the board, behind the start place of the other side.
+- **First pawn move:** up to 2 squares on boards with 8 to 11 ranks, and in Close and Medium
+  Quarters. Taller boards permit more.
 - **Draw by move count:** 50 moves on boards up to 10x10. Larger boards permit more.
 
 ![A game on a 10x18 board: White is in check from the black queen](Sjeng-Decachess-Longboard-222754.jpg)
@@ -80,6 +90,7 @@ Esc in a drag over another square, or the move is not legal, the piece goes back
 | Left | Undo |
 | Right | Redo. On the last move, change sides with the computer. |
 | Space | The computer moves now |
+| A | The computer plays both sides, from this position on. Esc stops it. |
 | N | New game |
 | T | Thinking display: off (default), subtle, full |
 | P | Next piece set |
@@ -87,7 +98,7 @@ Esc in a drag over another square, or the move is not legal, the piece goes back
 | F | Flip the board: the view of the other player |
 | H | Hide or show the panel |
 | ? | Show all keys |
-| Esc | Close a window, or let go of a piece |
+| Esc | Close a window, or let go of a piece. If the computer plays both sides: stop, and you take the side that is to move. |
 
 The view, as in Blender:
 

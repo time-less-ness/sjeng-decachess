@@ -407,7 +407,7 @@ impl ChessGame {
         let size = config.size;
         let window = self.free_window();
         let black = config.seen_from() == Side::Black;
-        let orbit = Orbit::new(size, config.setup, window, black);
+        let orbit = Orbit::new(size, config.setup, config.forward, window, black);
         let lift = (LIFT_FAR * orbit.whole()).max(LIFT);
         self.lift = lift;
         self.orbit = Some(orbit);
@@ -527,6 +527,14 @@ impl ChessGame {
                     thoughts.hurry();
                 }
             }
+            Command::StartAuto => {
+                play.start_auto();
+                self.let_go();
+            }
+            Command::StopAuto => {
+                play.stop_auto();
+                self.words = None;
+            }
             Command::Thinking(show) => {
                 if let Some(thoughts) = &mut self.thoughts {
                     thoughts.show = show;
@@ -577,7 +585,13 @@ impl ChessGame {
         // The sign, because its key is not the same on all keyboards.
         let is_help_key = e.get_unicode() == '?' as u32;
         match e.get_keycode() {
-            Key::ESCAPE => ui.send(Command::Cancel),
+            Key::ESCAPE => {
+                // With an open window, Esc only closes the window.
+                if !ui.is_asking() && self.play.as_ref().is_some_and(Play::is_auto) {
+                    ui.send(Command::StopAuto);
+                }
+                ui.send(Command::Cancel);
+            }
             _ if is_help_key && (ui.is_help() || !ui.is_asking()) => ui.send(Command::Help),
             _ if ui.is_asking() => {}
             Key::Z if chord && e.is_shift_pressed() => ui.send(Command::Forward),
@@ -586,6 +600,7 @@ impl ChessGame {
             Key::LEFT => ui.send(Command::Undo),
             Key::RIGHT => ui.send(Command::Forward),
             Key::SPACE => ui.send(Command::Hurry),
+            Key::A => ui.send(Command::StartAuto),
             Key::C => ui.send(Command::Classic),
             Key::F => ui.send(Command::Flip),
             Key::N => ui.send(Command::AskNew),

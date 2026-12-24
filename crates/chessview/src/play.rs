@@ -1,7 +1,7 @@
 //! One game: the position, the players, the list of moves, undo and redo. No Godot nodes here.
 
 use chesscore::{
-    BoardSize, Color, Engine, Level, Move, Outcome, Position, Rules, Setup, Sq, Thinking,
+    BoardSize, Color, Engine, Forward, Level, Move, Outcome, Position, Setup, Sq, Thinking,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +15,7 @@ pub enum Player {
 pub struct Config {
     pub size: BoardSize,
     pub setup: Setup,
+    pub forward: Forward,
     /// White, black.
     pub players: [Player; 2],
     pub level: Level,
@@ -25,6 +26,7 @@ impl Config {
         Self {
             size,
             setup: Setup::for_size(size),
+            forward: Forward::Full,
             players: [Player::Human, Player::Computer],
             level: Level::default(),
         }
@@ -57,9 +59,8 @@ pub struct Play {
 
 impl Play {
     pub fn new(config: Config, seed: u64) -> Self {
-        let rules = Rules::for_size(config.size);
         let mut play = Self {
-            position: Position::with(config.size, config.setup, rules),
+            position: Position::with(config.size, config.setup, config.forward),
             config,
             engine: Engine::new(seed),
             legal: vec![],
@@ -130,6 +131,33 @@ impl Play {
         self.config.level = level;
         self.config.players[self.position.side() as usize] = Player::Computer;
         self.think();
+    }
+
+    /// The computer plays both sides.
+    pub fn is_auto(&self) -> bool {
+        self.config.players == [Player::Computer; 2]
+    }
+
+    /// From this position on, the computer plays both sides.
+    pub fn start_auto(&mut self) {
+        if self.outcome.is_some() || self.is_auto() {
+            return;
+        }
+        self.config.players = [Player::Computer; 2];
+        // The old changes of sides do not fit the new players.
+        self.switches.clear();
+        self.forget_redo();
+        if !self.is_thinking() {
+            self.think();
+        }
+    }
+
+    /// If the computer plays both sides: it stops, and a human takes the side that is to move.
+    pub fn stop_auto(&mut self) {
+        if self.is_auto() {
+            self.engine.cancel();
+            self.config.players[self.position.side() as usize] = Player::Human;
+        }
     }
 
     /// A human can move now.
@@ -494,6 +522,46 @@ mod tests {
     }
 
     #[test]
+    fn a_human_stops_two_computers() {
+        for moves in [2, 3] {
+            let mut p = game(Computer, Computer);
+            for _ in 0..moves {
+                wait(&mut p);
+            }
+            assert!(p.is_thinking());
+            p.stop_auto();
+            assert!(p.is_open() && !p.is_thinking());
+            let human = p.position.side();
+            assert_eq!(p.config().players[human as usize], Human);
+            assert_eq!(p.config().players[human.other() as usize], Computer);
+            // The human goes on, and can take moves back.
+            assert!(p.undo() && p.is_open() && p.names().len() == moves - 2);
+            assert!(p.forward() && p.is_open() && p.names().len() == moves);
+            p.play(p.legal[0]);
+            assert!(p.is_thinking());
+        }
+    }
+
+    #[test]
+    fn two_computers_start_in_a_game() {
+        let mut p = game(Human, Computer);
+        // With one computer, there is nothing to stop.
+        p.stop_auto();
+        assert_eq!(p.config().players, [Human, Computer]);
+        // Also after a change of sides.
+        p.forward();
+        wait(&mut p);
+        p.start_auto();
+        assert!(p.is_auto() && p.is_thinking() && !p.can_undo() && !p.can_switch());
+        wait(&mut p);
+        wait(&mut p);
+        p.stop_auto();
+        assert_eq!(p.config().players, [Computer, Human]);
+        assert!(p.undo() && p.is_open() && p.names().len() == 1);
+        assert!(!p.can_undo());
+    }
+
+    #[test]
     fn mate_ends_the_game_and_can_be_taken_back() {
         let mut p = game(Human, Human);
         // The scholar's mate on ten ranks.
@@ -503,6 +571,9 @@ mod tests {
         assert_eq!(p.names().last().unwrap(), "Qxg9#");
         assert_eq!(p.status(), "Checkmate. White wins.");
         assert!(!p.is_open() && p.in_check().is_some());
+        // The computer cannot go on.
+        p.start_auto();
+        assert!(!p.is_auto() && !p.is_thinking());
         assert!(p.undo() && p.is_open());
         assert_eq!(p.status(), "White to move.");
     }
